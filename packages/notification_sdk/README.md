@@ -27,10 +27,13 @@ my_plugin = "my_plugin:register"
 The SDK is released together with the plugins in this repository, under one
 version. From 0.3.3 on it is on PyPI
 (`uv pip install hegemony-notification-sdk==X.Y.Z` or
-`pip install hegemony-notification-sdk==X.Y.Z`); the release workflow uploads it
-with trusted publishing and PEP 740 attestations. Each GitHub release carries
-the same wheel and sdist, a `SHA256SUMS` file and the SLSA provenance bundle
-that `gh attestation verify` checks. While the major version is 0, an
+`pip install hegemony-notification-sdk==X.Y.Z`); the release workflow uploads
+releases after 0.3.3 with trusted publishing and PEP 740 attestations (0.3.3
+itself was uploaded by hand, without them). From the first release after 0.3.3,
+each GitHub release carries the same wheel and sdist, a `SHA256SUMS` file and
+the SLSA provenance bundle that `gh attestation verify` checks; earlier
+releases carry only the wheel and `SHA256SUMS` (plus the provenance bundle
+where one was made). While the major version is 0, an
 incompatible change to the contract is released as a new minor version, so
 depend on one minor line. The repository
 [README](https://github.com/hegemony-sh/hegemony-notification-plugins/blob/main/README.md#develop-a-notification-plugin) walks through a complete

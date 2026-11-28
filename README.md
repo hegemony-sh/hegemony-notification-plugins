@@ -30,9 +30,11 @@ two optional packs of friendly presets:
 | `hegemony-notification-shoutrrr-presets` | Telegram, Discord, Slack and Pushover destinations over `shoutrrr`. | Opt-in |
 | `hegemony-notification-webhook-presets` | Webex incoming webhook and Teams (Power Automate) destinations over `outgoing_webhook`. | Opt-in |
 
-From 0.3.3 on, the packages are published on PyPI. Every
-GitHub Release carries the same wheels and sdists, a `SHA256SUMS` file and,
-for releases cut while the repository is public, an SLSA provenance bundle.
+From 0.3.3 on, the packages are published on PyPI. From the first release
+after 0.3.3, every GitHub Release carries the same wheels and sdists and a
+`SHA256SUMS` file; earlier Releases carry only the wheels and `SHA256SUMS`.
+Releases cut by the release workflow while the repository is public also carry
+an SLSA provenance bundle.
 See [Install From A Release](#install-from-a-release).
 
 ## How it relates to the platform
@@ -110,6 +112,7 @@ uv pip install --python /opt/venv/bin/python --no-deps \
   hegemony-notification-shoutrrr-presets==${VERSION} \
   hegemony-notification-webhook-presets==${VERSION}
 "
+  [ $? -eq 0 ] || { echo "Install failed in ${CONTAINER}; not restarting it." >&2; break; }
   docker restart "${CONTAINER}"
 done
 ```
@@ -118,8 +121,9 @@ Outside a Hegemony container, `uv pip install hegemony-notification-sdk==X.Y.Z` 
 `pip install hegemony-notification-sdk==X.Y.Z` works the same way for any of the
 packages.
 
-The GitHub Release carries the same wheels and sdists, published with a `SHA256SUMS`
-file. To install from the Release instead, for example a release made before the
+The GitHub Release carries the same wheels (and, from the first release after
+0.3.3, the sdists), published with a `SHA256SUMS` file. To install from the
+Release instead, for example a release made before the
 packages were on PyPI, verify the downloaded wheels before installing them:
 
 ```bash
@@ -145,6 +149,7 @@ done
 uv pip install --python /opt/venv/bin/python --no-deps ./*.whl
 rm -rf \"\${tmp}\"
 "
+  [ $? -eq 0 ] || { echo "Install failed in ${CONTAINER}; not restarting it." >&2; break; }
   docker restart "${CONTAINER}"
 done
 ```
@@ -178,6 +183,7 @@ for CONTAINER in hegemony-dev-api-1 hegemony-dev-worker-1; do
     /tmp/notification-wheels/hegemony_notification_shoutrrr_presets-*.whl \
     /tmp/notification-wheels/hegemony_notification_webhook_presets-*.whl
   '
+  [ $? -eq 0 ] || { echo "Install failed in ${CONTAINER}; not restarting it." >&2; break; }
   docker restart "${CONTAINER}"
 done
 ```
