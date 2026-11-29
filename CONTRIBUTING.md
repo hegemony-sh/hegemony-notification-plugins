@@ -128,10 +128,14 @@ A merge to `main` is a release. The `Release` workflow calls the shared
 workflow, which runs [semantic-release](https://semantic-release.gitbook.io/):
 it reads the Conventional Commits since the last tag, derives the next
 version from them, bumps every package and SDK pin (`scripts/set_version.py`),
-refreshes `uv.lock`, builds and smoke-installs the wheels, prepends
-`CHANGELOG.md`, commits `chore(release): X.Y.Z [skip ci]`, tags `vX.Y.Z` and
-publishes the wheels plus `SHA256SUMS` as the GitHub Release. There is no
-manual step any more: do not bump versions or push `v*` tags by hand.
+refreshes `uv.lock`, builds a wheel and an sdist of every package and
+smoke-installs the wheels, prepends `CHANGELOG.md`, commits
+`chore(release): X.Y.Z [skip ci]`, tags `vX.Y.Z` and publishes the wheels,
+sdists and `SHA256SUMS` as the GitHub Release. Once the Release is published,
+the `pypi` job of `release.yml` uploads the same wheels and sdists to PyPI with
+trusted publishing and PEP 740 attestations; it runs in the `pypi`
+environment, so a required reviewer approves it. There is no manual step any
+more: do not bump versions or push `v*` tags by hand.
 
 | Commits since the last tag | Release |
 |---|---|
@@ -149,10 +153,17 @@ release a minor.
 Releases are immutable. The pipeline refuses to run when a GitHub Release for
 the next tag already exists and never replaces published assets: fix forward
 with a new commit, which becomes the next release. The shared workflow creates
-a build-provenance attestation for the wheels and `SHA256SUMS` only while the
-repository is public, because GitHub attestations need a public repository (or
-an Enterprise plan), so a release cut while the repository was private ships
-checksums only.
+a build-provenance attestation for the wheels, sdists and `SHA256SUMS` only
+while the repository is public, because GitHub attestations need a public
+repository (or an Enterprise plan), so a release cut while the repository was
+private ships checksums only.
+
+If the `pypi` job fails after the GitHub Release is published, re-run that
+job: it uploads with `skip-existing`, so files already on PyPI are left as
+they are. It downloads the files from the published GitHub Release and checks
+them against `SHA256SUMS` and their attestations, so a re-run works for as
+long as GitHub re-runs the run (30 days); after that, upload by hand as
+described below. PyPI never accepts a file name twice, even after a delete.
 
 One failure a re-run cannot repair: semantic-release pushes the release
 commit and the `vX.Y.Z` tag before it publishes the GitHub Release, so if
@@ -161,7 +172,43 @@ next run reads the tag as the last release. Publish that tag's assets by hand
 from a checkout of the tag, as the shared workflow's
 [README](https://github.com/hegemony-sh/hegemony-github-workflows#recovering-a-tag-without-a-release)
 describes (`gh release create vX.Y.Z --verify-tag ... dist/*.whl
-dist/SHA256SUMS` after rebuilding the wheels at that tag).
+dist/*.tar.gz dist/SHA256SUMS` after rebuilding the wheels and sdists at that
+tag, with `SHA256SUMS` covering `*.whl *.tar.gz`). The `pypi` job does not
+run for such a tag.
+
+When the `pypi` job cannot do the upload, a maintainer uploads that Release's
+files to PyPI by hand. This covers a tag recovered by hand (the job does not
+run for it), a Release cut while the repository was private (it has no
+attestations, and the job refuses files without one), and a failed `pypi` job
+whose run is older than 30 days (GitHub no longer re-runs it):
+
+```bash
+(
+  set -euo pipefail
+  mkdir pypi-upload
+  cd pypi-upload
+  gh release download vX.Y.Z --repo hegemony-sh/hegemony-notification-plugins \
+    --pattern '*.whl' --pattern '*.tar.gz' --pattern SHA256SUMS
+  sha256sum --check --strict SHA256SUMS
+  shopt -s nullglob
+  files=(*.whl *.tar.gz)
+  for file in "${files[@]}"; do
+    awk -v f="$file" '$2 == f {found = 1} END {exit !found}' SHA256SUMS || { echo "${file} is not in SHA256SUMS" >&2; exit 1; }
+  done
+  TWINE_USERNAME=__token__ uvx twine upload --skip-existing "${files[@]}"
+)
+```
+
+The subshell stops at the first failed step, so nothing is uploaded unless
+every file downloaded, matched `SHA256SUMS` and is listed there.
+
+Check the files with `gh attestation verify` first when the Release has
+attestations. A PyPI token scoped to one project can upload only that
+project, and the command above uploads every project in the Release. So
+either create a short-lived account-wide token, paste it when twine asks for
+the password and delete it right after, or keep project tokens and run the
+upload once per project with only that project's files. A hand upload
+carries no PEP 740 attestations.
 
 The shared workflow is pinned by commit in `.github/workflows/release.yml`;
 a change merged to it reaches this repository through a pull request that
