@@ -1,3 +1,9 @@
+## [0.3.4](https://github.com/hegemony-sh/hegemony-notification-plugins/compare/v0.3.3...v0.3.4) (2026-11-29)
+
+### Bug Fixes
+
+* match release files against SHA256SUMS exactly ([26415c1](https://github.com/hegemony-sh/hegemony-notification-plugins/commit/26415c1a7a9ea4b14c882d2889a3ed22d0041f14))
+
 ## [0.3.3](https://github.com/hegemony-sh/hegemony-notification-plugins/compare/v0.3.2...v0.3.3) (2026-11-06)
 
 ### Bug Fixes
