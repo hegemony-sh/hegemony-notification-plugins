@@ -9,7 +9,8 @@
 # are installed with the SDK they pin, from this checkout, so the fuzzers
 # exercise the code of the pull request.
 
-pip3 install --no-cache-dir ./packages/notification_sdk ./plugins/notification_core_transports
+pip3 install --no-cache-dir ./packages/notification_sdk ./plugins/notification_core_transports \
+  ./plugins/notification_webhook_presets
 
 python3 fuzz/seed_corpus.py build/fuzz-corpus
 

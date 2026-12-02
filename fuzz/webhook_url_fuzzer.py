@@ -4,14 +4,24 @@
 #
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""Exercise URL validation and ensure diagnostic summaries strip synthetic credentials."""
+"""Exercise URL validation and ensure diagnostic summaries strip synthetic credentials.
+
+The validator checks the URL with ``urllib.parse`` but httpx parses it again to send the
+request, so both parsers are instrumented and must agree that an accepted URL carries no
+credentials.
+"""
 
 import sys
-from urllib.parse import quote, urlparse
 
 import atheris
 
-with atheris.instrument_imports(include=["hegemony_notification_core_transports"]):
+with atheris.instrument_imports(
+    include=["hegemony_notification_core_transports", "httpx", "urllib"]
+):
+    from urllib.parse import quote, urlparse
+
+    import httpx
+
     from hegemony_notification_core_transports.outgoing_webhook import (
         _redact_url,
         _validate_resolved_webhook_url,
@@ -33,6 +43,14 @@ def test_one_input(data: bytes) -> None:
         assert parsed.scheme in ("http", "https") and parsed.netloc
         assert parsed.username is None and parsed.password is None
         assert normalized == raw.strip()
+        # httpx sends a URL's userinfo as Basic auth, so its parser must see none either.
+        try:
+            target = httpx.URL(normalized)
+        except httpx.InvalidURL:
+            pass
+        else:
+            assert target.scheme in ("http", "https"), normalized
+            assert target.userinfo == b"", normalized
     fdp = atheris.FuzzedDataProvider(data)
     host = "node" + str(fdp.ConsumeIntInRange(0, 999)) + ".example"
     path = "/private-path/" + quote(raw[:128], safe="")
