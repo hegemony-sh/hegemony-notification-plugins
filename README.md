@@ -10,6 +10,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 [![CI](https://github.com/hegemony-sh/hegemony-notification-plugins/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/hegemony-sh/hegemony-notification-plugins/actions/workflows/ci.yml)
 [![REUSE status](https://api.reuse.software/badge/github.com/hegemony-sh/hegemony-notification-plugins)](https://api.reuse.software/info/github.com/hegemony-sh/hegemony-notification-plugins)
 [![Latest release](https://img.shields.io/github/v/release/hegemony-sh/hegemony-notification-plugins?label=Release)](https://github.com/hegemony-sh/hegemony-notification-plugins/releases)
+[![PyPI](https://img.shields.io/pypi/v/hegemony-notification-sdk?label=PyPI)](https://pypi.org/project/hegemony-notification-sdk/)
 [![FOSSA license scan](https://app.fossa.com/api/projects/git%2Bgithub.com%2Fhegemony-sh%2Fhegemony-notification-plugins.svg?type=shield&issueType=license)](https://app.fossa.com/projects/git%2Bgithub.com%2Fhegemony-sh%2Fhegemony-notification-plugins?ref=badge_shield&issueType=license)
 [![FOSSA security scan](https://app.fossa.com/api/projects/git%2Bgithub.com%2Fhegemony-sh%2Fhegemony-notification-plugins.svg?type=shield&issueType=security)](https://app.fossa.com/projects/git%2Bgithub.com%2Fhegemony-sh%2Fhegemony-notification-plugins?ref=badge_shield&issueType=security)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/hegemony-sh/hegemony-notification-plugins/badge)](https://scorecard.dev/viewer/?uri=github.com/hegemony-sh/hegemony-notification-plugins)
@@ -25,10 +26,10 @@ two optional packs of friendly presets:
 
 | Package | What it is | Installed |
 |---------|------------|-----------|
-| `hegemony-notification-sdk` | The plugin contract: registry protocol, injected platform services, ABI version. Depends only on `pydantic`. | With the platform |
-| `hegemony-notification-core-transports` | The `email` (SMTP), `shoutrrr` and `outgoing_webhook` transports. | With the platform |
-| `hegemony-notification-shoutrrr-presets` | Telegram, Discord, Slack and Pushover destinations over `shoutrrr`. | Opt-in |
-| `hegemony-notification-webhook-presets` | Webex incoming webhook and Teams (Power Automate) destinations over `outgoing_webhook`. | Opt-in |
+| [`hegemony-notification-sdk`](https://pypi.org/project/hegemony-notification-sdk/) | The plugin contract: registry protocol, injected platform services, ABI version. Depends only on `pydantic`. | With the platform |
+| [`hegemony-notification-core-transports`](https://pypi.org/project/hegemony-notification-core-transports/) | The `email` (SMTP), `shoutrrr` and `outgoing_webhook` transports. | With the platform |
+| [`hegemony-notification-shoutrrr-presets`](https://pypi.org/project/hegemony-notification-shoutrrr-presets/) | Telegram, Discord, Slack and Pushover destinations over `shoutrrr`. | Opt-in |
+| [`hegemony-notification-webhook-presets`](https://pypi.org/project/hegemony-notification-webhook-presets/) | Webex incoming webhook and Teams (Power Automate) destinations over `outgoing_webhook`. | Opt-in |
 
 From 0.3.3 on, the packages are published on PyPI. From the first release
 after 0.3.3, every GitHub Release carries the same wheels and sdists and a
