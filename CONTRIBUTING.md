@@ -216,7 +216,14 @@ bumps that SHA.
 
 ## Fuzzing
 
-Atheris targets in `fuzz/` exercise webhook URL validation/redaction and timestamped HMAC signing policies.
+Atheris targets in `fuzz/` feed attacker-shaped input to the code that handles it:
+`webhook_url_fuzzer` checks webhook URL validation and redaction, and that httpx,
+which parses an accepted URL again to send it, finds an http or https scheme and no
+userinfo whenever it can parse the URL; `webhook_send_fuzzer` runs the outgoing webhook
+transport and its Webex/Teams presets end to end with untrusted titles, bodies,
+templated URLs and endpoint responses (authorization, payload escaping, signatures,
+retries, redacted diagnostics); `email_message_fuzzer` checks that untrusted subjects
+and bodies cannot inject email headers and round-trip through SMTP flattening.
 Each target combines malformed raw inputs with generated valid cases and
 checks semantic properties. Targets use only synthetic data and perform no
 network requests, secret lookups or notification delivery.
