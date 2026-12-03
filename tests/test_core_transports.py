@@ -216,6 +216,29 @@ def test_webhook_rejects_url_without_host_or_with_bad_port(url, message):
 @pytest.mark.parametrize(
     "url",
     [
+        # urlparse quotes the whole netloc when it fails NFKC normalization.
+        "https://user:s3cret／@example.com/hook",
+        # urlparse quotes the port text when it is not a number.
+        "https://example.com:s3cret/hook",
+    ],
+)
+def test_webhook_url_errors_do_not_chain_the_raw_url(url):
+    import traceback
+
+    from hegemony_notification_core_transports.outgoing_webhook import (
+        _validate_resolved_webhook_url,
+    )
+
+    with pytest.raises(ValueError) as info:
+        _validate_resolved_webhook_url(url)
+    assert info.value.__cause__ is None
+    assert info.value.__suppress_context__ is True
+    assert "s3cret" not in "".join(traceback.format_exception(info.value))
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
         "https://example.com",
         "https://example.com/hook?x=1#frag",
         "http://example.com:/hook",

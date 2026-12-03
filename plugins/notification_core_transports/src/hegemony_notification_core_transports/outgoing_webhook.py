@@ -60,9 +60,10 @@ def _validate_resolved_webhook_url(url: str) -> str:
     normalized = url.strip()
     try:
         parsed = urlparse(normalized)
-    except ValueError as exc:
+    except ValueError:
         # urlparse rejects a malformed IPv6 literal such as "https://[bad".
-        raise ValueError("Resolved webhook 'url' is not a valid URL") from exc
+        # Its message can quote the URL, password included, so it is not chained.
+        raise ValueError("Resolved webhook 'url' is not a valid URL") from None
     if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
         raise ValueError("Resolved webhook 'url' must start with http:// or https://")
     if parsed.username is not None or parsed.password is not None:
@@ -74,9 +75,10 @@ def _validate_resolved_webhook_url(url: str) -> str:
         raise ValueError("Resolved webhook 'url' must name a host")
     try:
         port = parsed.port
-    except ValueError as exc:
-        # Raised for a port that is not a number or is above 65535.
-        raise ValueError("Resolved webhook 'url' has an invalid port") from exc
+    except ValueError:
+        # Raised for a port that is not a number or is above 65535. Not chained,
+        # for the same reason as above.
+        raise ValueError("Resolved webhook 'url' has an invalid port") from None
     if port == 0:
         raise ValueError("Resolved webhook 'url' has an invalid port")
     return normalized
