@@ -120,7 +120,8 @@ def _expected_reason(outcome) -> str:
     status, content = outcome
     try:
         payload = json.loads(content)
-    except ValueError:
+    except (ValueError, RecursionError):
+        # The transport catches any parse failure, deep nesting included.
         payload = None
     detail = None
     if isinstance(payload, dict) and isinstance(payload.get("detail"), str):
@@ -245,6 +246,9 @@ def test_one_input(data: bytes) -> None:
         except (ValueError, RuntimeError) as exc:
             error = exc
 
+    if not config_valid:
+        # Auth headers are resolved before any request, so a bad auth setup is refused.
+        assert isinstance(error, ValueError), f"invalid auth was not refused: {error!r}"
     if isinstance(error, ValueError):
         assert not requests, "a request was sent although the send was refused"
         if destination == 2 and config_valid and not calls:

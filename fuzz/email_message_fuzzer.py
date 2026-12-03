@@ -101,16 +101,21 @@ def test_one_input(data: bytes) -> None:
 
     ctx = NotificationSendContext(config=config, title=title, body=body, services=Services())
     RECORDS.messages.clear()
+    refusal: ValueError | None = None
     with patch("aiosmtplib.send", send):
         try:
             asyncio.run(email_transport.send(ctx))
         except ValueError as exc:
-            # A subject spanning several lines, or text that is not encodable at all.
-            assert len(title.splitlines()) > 1 or SURROGATE.search(title + body), repr(exc)
-            assert not wire, "refused after the message was handed to SMTP"
-            return
+            refusal = exc
+    # The password is resolved before the subject is checked, so refusals are checked too.
     for message in RECORDS.messages:
         assert "synthetic" not in message.lower(), message
+    if refusal is not None:
+        # A subject spanning several lines, or text that is not encodable at all.
+        assert len(title.splitlines()) > 1 or SURROGATE.search(title + body), repr(refusal)
+        assert PASSWORD not in str(refusal) or PASSWORD in body, repr(refusal)
+        assert not wire, "refused after the message was handed to SMTP"
+        return
 
     [(sender, recipients, raw, kwargs)] = wire
     assert sender == SENDER and recipients == to_addrs + cc_addrs, (sender, recipients)
