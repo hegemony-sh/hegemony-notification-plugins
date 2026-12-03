@@ -58,13 +58,27 @@ def _validate_resolved_webhook_url(url: str) -> str:
     if not isinstance(url, str) or not url.strip():
         raise ValueError("Webhook 'url' resolved to an empty value")
     normalized = url.strip()
-    parsed = urlparse(normalized)
+    try:
+        parsed = urlparse(normalized)
+    except ValueError as exc:
+        # urlparse rejects a malformed IPv6 literal such as "https://[bad".
+        raise ValueError("Resolved webhook 'url' is not a valid URL") from exc
     if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
         raise ValueError("Resolved webhook 'url' must start with http:// or https://")
     if parsed.username is not None or parsed.password is not None:
         raise ValueError(
             "Resolved webhook 'url' must not contain credentials; use auth fields instead"
         )
+    # A netloc such as ":" or ":443" has no host, so there is nothing to send to.
+    if not parsed.hostname:
+        raise ValueError("Resolved webhook 'url' must name a host")
+    try:
+        port = parsed.port
+    except ValueError as exc:
+        # Raised for a port that is not a number or is above 65535.
+        raise ValueError("Resolved webhook 'url' has an invalid port") from exc
+    if port == 0:
+        raise ValueError("Resolved webhook 'url' has an invalid port")
     return normalized
 
 

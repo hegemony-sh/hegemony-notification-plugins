@@ -24,6 +24,8 @@ SEEDS = {
         "https://synthetic-user:synthetic-password@/private-path",
         "https://[::1]/path",
         "https://host.example:99999/path",
+        "https://host.example:abc/path",
+        "https://host.example:0/path",
         "file:///tmp/example",
         "synthetic-user:synthetic-password@example.com/private",
         "HTTPS://webhook.example/private",

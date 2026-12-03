@@ -193,6 +193,64 @@ async def test_webhook_rejects_credentialed_url():
 
 
 @pytest.mark.parametrize(
+    ("url", "message"),
+    [
+        ("https://:", "must name a host"),
+        ("https://:443/hook", "must name a host"),
+        ("http://:8080", "must name a host"),
+        ("https://example.com:99999/hook", "invalid port"),
+        ("https://example.com:abc/hook", "invalid port"),
+        ("https://example.com:0/hook", "invalid port"),
+        ("https://[bad/hook", "not a valid URL"),
+    ],
+)
+def test_webhook_rejects_url_without_host_or_with_bad_port(url, message):
+    from hegemony_notification_core_transports.outgoing_webhook import (
+        _validate_resolved_webhook_url,
+    )
+
+    with pytest.raises(ValueError, match=message):
+        _validate_resolved_webhook_url(url)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://example.com",
+        "https://example.com/hook?x=1#frag",
+        "http://example.com:/hook",
+        "https://example.com:1/hook",
+        "https://example.com:65535/hook",
+        "https://[::1]:8443/hook",
+        "HTTPS://Example.COM/hook",
+    ],
+)
+def test_webhook_accepts_url_with_host_and_valid_port(url):
+    from hegemony_notification_core_transports.outgoing_webhook import (
+        _validate_resolved_webhook_url,
+    )
+
+    assert _validate_resolved_webhook_url(f"  {url}  ") == url
+
+
+@pytest.mark.asyncio
+async def test_webhook_send_refuses_url_without_host():
+    from hegemony_notification_core_transports import outgoing_webhook
+
+    services = FakeServices()
+    client = MagicMock()
+    client.request = AsyncMock()
+    client.__aenter__ = AsyncMock(return_value=client)
+    client.__aexit__ = AsyncMock(return_value=False)
+    with (
+        patch.object(outgoing_webhook.httpx, "AsyncClient", return_value=client),
+        pytest.raises(ValueError, match="must name a host"),
+    ):
+        await outgoing_webhook.send(_ctx({"url": "https://:443/hook"}, services))
+    client.request.assert_not_called()
+
+
+@pytest.mark.parametrize(
     "authority", ["synthetic-user@", "synthetic-user:synthetic-password@", "synthetic-user@:80"]
 )
 def test_webhook_redaction_never_falls_back_to_raw_userinfo(authority):
