@@ -12,9 +12,11 @@ bytes (each read as ``(byte - ord("0")) % n``, so ``0``-``9`` pick choices) foll
 NUL-separated UTF-8 fields (invalid bytes become lone surrogates): URL part, response
 body, auth field, title, body. Oracles: every request carries exactly the configured
 authorization and never URL userinfo; the payload decodes back to the title and body;
-the signature covers the bytes on the wire; the retry policy is followed; failures are
-``ValueError`` (nothing sent) or ``RuntimeError`` naming the HTTP outcome; and no secret,
-URL path or query ever appears in log records or error messages.
+the signature covers the bytes on the wire; invalid auth or signing settings are refused
+before any request, and a plainly valid send is never refused; each retry follows its
+backoff sleep; failures are ``ValueError`` (nothing sent) or ``RuntimeError`` naming the
+HTTP outcome; and no secret, Basic credential, URL path or query ever appears in log
+records or error messages.
 """
 
 import asyncio
@@ -51,6 +53,12 @@ MARKER = "synthetic"
 PRIVATE_SUFFIX = "/hook/synthetic-path?sig=synthetic-query#synthetic-fragment"
 TOKEN_CHARS = frozenset(
     "!#$%&'*+-.^_`|~0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+)
+# A URL part that every URL parser accepts as is: lowercase host labels, an optional
+# short port and a plain path. Sends to it must not be refused.
+PLAIN_URL = re.compile(
+    r"https?://[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*"
+    r"(?::[1-9][0-9]{0,3})?(?:/[A-Za-z0-9._~-]*)*"
 )
 # 0-9: response per attempt; "connect"/"timeout" raise the matching httpx error.
 OUTCOMES = (200, 204, 302, 400, 404, 429, 500, 503, "connect", "timeout")
@@ -139,7 +147,7 @@ def test_one_input(data: bytes) -> None:
         options[0] % 4,
         options[1] % 3,
         options[2] % 4,
-        options[3] % 4,
+        options[3] % 6,
         options[4] % 4,
     )
     outcome_kinds = [OUTCOMES[option % len(OUTCOMES)] for option in options[5:8]]
@@ -182,20 +190,34 @@ def test_one_input(data: bytes) -> None:
         config["auth_header_value_ref"] = "{{ secret('header') }}"
         if auth_field and set(auth_field) <= TOKEN_CHARS:
             custom_header = auth_field
-    config_valid = auth_kind < 2 or expected_auth is not None or custom_header is not None
+    auth_valid = auth_kind < 2 or expected_auth is not None or custom_header is not None
+    # 1: body, 2: timestamp.body, 3: body plus a timestamp header; 4 and 5 are invalid:
+    # an unsupported algorithm, and timestamp.body without a timestamp header.
     if signing_kind:
         config["signing"] = {
             "secret_ref": "{{ secret('signing') }}",
             "signature_header": "X-Synthetic-Signature",
             "prefix": "sha256=",
-            "signed_content": "timestamp_dot_body" if signing_kind == 2 else "body",
+            "signed_content": "timestamp_dot_body" if signing_kind in (2, 5) else "body",
         }
-        if signing_kind >= 2:
+        if signing_kind in (2, 3):
             config["signing"]["timestamp_header"] = "X-Synthetic-Timestamp"
+        if signing_kind == 4:
+            config["signing"]["algorithm"] = "hmac-md5"
+    config_valid = auth_valid and signing_kind < 4
+    basic_credential = (expected_auth or "").removeprefix("Basic ") if auth_kind == 2 else ""
+    # Known good without the transport's help: a direct URL, the default JSON payload.
+    plainly_valid = (
+        config_valid
+        and destination < 2
+        and template_kind == 0
+        and PLAIN_URL.fullmatch(url_part) is not None
+    )
 
     requests: list[httpx.Request] = []
     calls: list[object] = []
     waits: list[float] = []
+    events: list[str] = []
 
     def respond(request: httpx.Request) -> httpx.Response:
         if not request.url.host:
@@ -222,6 +244,7 @@ def test_one_input(data: bytes) -> None:
 
         async def request(self, *args, **kwargs):
             calls.append(None)
+            events.append("request")
             try:
                 return await super().request(*args, **kwargs)
             except Exception as exc:
@@ -231,6 +254,7 @@ def test_one_input(data: bytes) -> None:
 
     async def sleep(seconds: float) -> None:
         waits.append(seconds)
+        events.append("sleep")
 
     ctx = NotificationSendContext(
         config=config, title=title, body=body, services=Services(template_values)
@@ -247,14 +271,18 @@ def test_one_input(data: bytes) -> None:
             error = exc
 
     if not config_valid:
-        # Auth headers are resolved before any request, so a bad auth setup is refused.
-        assert isinstance(error, ValueError), f"invalid auth was not refused: {error!r}"
+        # Auth and signing are resolved before any request, so a bad setup is refused.
+        assert isinstance(error, ValueError), f"invalid auth or signing accepted: {error!r}"
+    if plainly_valid:
+        assert not isinstance(error, ValueError), f"refused a plainly valid send: {error!r}"
     if isinstance(error, ValueError):
         assert not requests, "a request was sent although the send was refused"
         if destination == 2 and config_valid and not calls:
             raise AssertionError(f"refused a valid webex configuration: {error!r}")
     for message in RECORDS.messages:
         assert MARKER not in message.lower(), message
+        # The Base64 credential is as reusable as the password, but has no marker in it.
+        assert not basic_credential or basic_credential not in message, message
     if error is None or isinstance(error, ValueError):
         assert MARKER not in str(error).lower(), str(error)
     if isinstance(error, ValueError):
@@ -303,6 +331,8 @@ def test_one_input(data: bytes) -> None:
     assert calls and len(calls) <= retry_count + 1, calls
     assert not any(final(call) for call in calls[:-1]), calls
     assert waits == [2**attempt for attempt in range(len(calls) - 1)], waits
+    # Every sleep sits between a failed attempt and the next one.
+    assert events == ["request"] + ["sleep", "request"] * (len(calls) - 1), events
     last = calls[-1]
     if isinstance(last, tuple) and 200 <= last[0] < 300:
         assert error is None, error
@@ -317,6 +347,7 @@ def test_one_input(data: bytes) -> None:
     assert label.startswith(("http://", "https://", "<redacted> (")), summary
     # The provider's own reply may echo anything; everything else must be redacted.
     assert MARKER not in summary[: -len(suffix)].lower(), summary
+    assert not basic_credential or basic_credential not in summary[: -len(suffix)], summary
 
 
 if __name__ == "__main__":

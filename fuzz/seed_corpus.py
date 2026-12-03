@@ -51,6 +51,8 @@ SEEDS = {
         "10000000ftp://hooks.example\0\0\0T\0B",
         "00330000https://hooks.example\0\0bad header\0T\0B",
         "00000000https://:\0\0\0T\0B",
+        "00040000https://hooks.example\0\0\0T\0B",
+        "00050000https://hooks.example\0\0\0T\0B",
         # An error reply nested too deeply for json.loads still gets a summary.
         "00000600https://hooks.example\0" + "[" * 16000 + "\0\0T\0B",
     ],
