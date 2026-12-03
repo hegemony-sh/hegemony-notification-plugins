@@ -213,7 +213,10 @@ def test_one_input(data: bytes) -> None:
 
     class Client(REAL_ASYNC_CLIENT):
         def __init__(self, **kwargs) -> None:
-            assert kwargs.pop("verify") is True, "TLS verification was disabled"
+            # Popped outside an assert, so the check also holds under python -O.
+            verify = kwargs.pop("verify", None)
+            if verify is not True:
+                raise AssertionError("TLS verification was disabled")
             super().__init__(transport=httpx.MockTransport(respond), **kwargs)
 
         async def request(self, *args, **kwargs):
