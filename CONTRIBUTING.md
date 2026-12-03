@@ -218,8 +218,8 @@ bumps that SHA.
 
 Atheris targets in `fuzz/` feed attacker-shaped input to the code that handles it:
 `webhook_url_fuzzer` checks webhook URL validation and redaction, and that httpx,
-which parses an accepted URL again to send it, sees the same scheme and no userinfo;
-`webhook_send_fuzzer` runs the outgoing webhook
+which parses an accepted URL again to send it, finds an http or https scheme and no
+userinfo whenever it can parse the URL; `webhook_send_fuzzer` runs the outgoing webhook
 transport and its Webex/Teams presets end to end with untrusted titles, bodies,
 templated URLs and endpoint responses (authorization, payload escaping, signatures,
 retries, redacted diagnostics); `email_message_fuzzer` checks that untrusted subjects
