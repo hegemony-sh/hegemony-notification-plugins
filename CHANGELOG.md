@@ -1,3 +1,10 @@
+## [0.3.5](https://github.com/hegemony-sh/hegemony-notification-plugins/compare/v0.3.4...v0.3.5) (2026-12-03)
+
+### Bug Fixes
+
+* **webhook:** keep the raw URL out of URL error tracebacks ([c1173b2](https://github.com/hegemony-sh/hegemony-notification-plugins/commit/c1173b2bac6eef6225ae9f563331cbf82087b481))
+* **webhook:** refuse a webhook URL with no host or a bad port ([5b70536](https://github.com/hegemony-sh/hegemony-notification-plugins/commit/5b70536ad7ba20ccc24c2e76b2cc41c090679236))
+
 ## [0.3.4](https://github.com/hegemony-sh/hegemony-notification-plugins/compare/v0.3.3...v0.3.4) (2026-11-29)
 
 ### Bug Fixes

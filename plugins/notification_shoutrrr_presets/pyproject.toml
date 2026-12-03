@@ -5,7 +5,7 @@
 
 [project]
 name = "hegemony-notification-shoutrrr-presets"
-version = "0.3.4"
+version = "0.3.5"
 description = "Friendly Shoutrrr-backed notification presets for Hegemony"
 readme = "README.md"
 license = "AGPL-3.0-or-later"
@@ -21,7 +21,7 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
     "Topic :: System :: Systems Administration",
 ]
-dependencies = ["hegemony-notification-sdk==0.3.4"]
+dependencies = ["hegemony-notification-sdk==0.3.5"]
 
 [project.urls]
 Homepage = "https://hegemony.sh"
