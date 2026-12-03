@@ -41,6 +41,9 @@ def test_one_input(data: bytes) -> None:
     else:
         parsed = urlparse(normalized)
         assert parsed.scheme in ("http", "https") and parsed.netloc
+        # An accepted URL names a host and, if it has a port, one that can be dialled.
+        assert parsed.hostname, normalized
+        assert parsed.port is None or 0 < parsed.port <= 65535, normalized
         assert parsed.username is None and parsed.password is None
         assert normalized == raw.strip()
         # httpx sends a URL's userinfo as Basic auth, so its parser must see none either.
