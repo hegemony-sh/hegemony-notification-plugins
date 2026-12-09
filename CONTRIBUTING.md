@@ -110,9 +110,13 @@ Open pull requests against `main`. Commit messages follow
 optional: lower-case letters, digits and single dashes, at most 20 characters,
 for example `fix(core-transports): ...` or `docs: ...`.
 
-A merge to `main` is a release, and the commit type decides whether there is
-one, so choose it for what the change does to the published wheels; the table
-under [Releasing](#releasing) lists the rules. A change to a plugin's behaviour
+Commits decide releases: at the next release, a `fix`, `perf` or `feat`
+commit, or a revert, publishes a new version of each package whose directory
+it touches, and the other types publish nothing. So choose the type for what
+the change does to the published wheels; the table under
+[Releasing](#releasing) lists the rules. A revert counts only when its message
+carries the `This reverts commit <sha>.` line that `git revert` writes; a bare
+`revert:` header releases nothing. A change to a plugin's behaviour
 is `fix` or `feat`. Documentation, CI and test changes are `docs`, `ci` and
 `test`, and release nothing.
 
@@ -123,23 +127,44 @@ webhook URL, even one that no longer works.
 
 ## Releasing
 
-A merge to `main` is a release. The `Release` workflow calls the shared
+A maintainer starts a release with `task release:run` (the `Release` workflow
+on `main`); merges collect on `main` until then. `task release:scope` shows
+beforehand what a release would bump.
+
+The workflow first lists the packages to release (`scripts/release_scope.py`):
+those with a releasable commit (see the table below) that touches the
+package's directory since the last tag, plus every plugin when the SDK is one
+of them, because each plugin pins the SDK's exact version. No plugin depends on
+another plugin: the presets name the core transports' `shoutrrr` and
+`outgoing_webhook` transports by type, which the platform resolves at send
+time, so a core transports release does not release the presets. The paths
+decide, not the scope: a commit that changes only files outside the package
+directories, such as a `fix(ci)` touching only workflows, releases nothing.
+When no package qualifies the run stops there. Otherwise it calls the shared
 [`plugin-release.yml`](https://github.com/hegemony-sh/hegemony-github-workflows)
 workflow, which runs [semantic-release](https://semantic-release.gitbook.io/):
 it reads the Conventional Commits since the last tag, derives the next
-version from them, bumps every package and SDK pin (`scripts/set_version.py`),
-refreshes `uv.lock`, builds a wheel and an sdist of every package and
-smoke-installs the wheels, prepends `CHANGELOG.md`, commits
-`chore(release): X.Y.Z [skip ci]`, tags `vX.Y.Z` and publishes the wheels,
-sdists and `SHA256SUMS` as the GitHub Release. Once the Release is published,
-the `pypi` job of `release.yml` uploads the same wheels and sdists to PyPI with
-trusted publishing and PEP 740 attestations; it runs in the `pypi`
-environment, so a required reviewer approves it. There is no manual step any
-more: do not bump versions or push `v*` tags by hand.
+version from them, sets it on the packages to release and moves every plugin's
+SDK pin to the SDK's version (`scripts/set_version.py --since`), refreshes
+`uv.lock`, prepends each released package's own `CHANGELOG.md`
+(`scripts/package_changelog.py`) and the repository's, builds a wheel and an
+sdist of every package and smoke-installs the wheels together, keeps only the
+released packages' wheels and sdists (`scripts/prune_dist.py`), commits
+`chore(release): X.Y.Z [skip ci]`, tags `vX.Y.Z` and publishes those files and
+`SHA256SUMS` as the GitHub Release. The release notes end with a table of
+every package and its version at the tag, marking the ones the release
+publishes (`scripts/release_scope.py --notes`): the tag names a snapshot of the
+repository, and each package's version is the tag that last published it. A
+package left out keeps its version, so versions can skip numbers (a plugin can
+go from 0.3.5 to 0.5.0); the tag names the release, which the Hegemony
+platform pins. Once the Release is published, the `pypi` job of `release.yml`
+uploads the same wheels and sdists to PyPI with trusted publishing and PEP 740
+attestations; it runs in the `pypi` environment, so a required reviewer
+approves it. Do not bump versions or push `v*` tags by hand.
 
-| Commits since the last tag | Release |
+| Commits since the last tag (touching a package) | Release |
 |---|---|
-| `fix`, `perf`, `revert` | patch |
+| `fix`, `perf`, a revert with its `This reverts commit <sha>.` line | patch |
 | `feat` | minor |
 | breaking change (`feat!:`, `fix!:` or a `BREAKING CHANGE:` footer) | **minor, while the major is 0** |
 | `chore`, `docs`, `ci`, `test`, `refactor`, `build`, `style` | none |
@@ -173,7 +198,9 @@ from a checkout of the tag, as the shared workflow's
 [README](https://github.com/hegemony-sh/hegemony-github-workflows#recovering-a-tag-without-a-release)
 describes (`gh release create vX.Y.Z --verify-tag ... dist/*.whl
 dist/*.tar.gz dist/SHA256SUMS` after rebuilding the wheels and sdists at that
-tag, with `SHA256SUMS` covering `*.whl *.tar.gz`). The `pypi` job does not
+tag and keeping only that release's packages with
+`uv run python scripts/prune_dist.py X.Y.Z`, with `SHA256SUMS` covering
+`*.whl *.tar.gz`). The `pypi` job does not
 run for such a tag.
 
 When the `pypi` job cannot do the upload, a maintainer uploads that Release's

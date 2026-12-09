@@ -51,10 +51,16 @@ A plugin depends only on `hegemony-notification-sdk` and exposes a
 resolution, template rendering) into each transport, so plugins never import
 Hegemony internals. See the [SDK README](packages/notification_sdk/README.md).
 
-- The SDK and all plugin wheels are released together under one semver tag,
-  `vX.Y.Z`, cut automatically when a releasable change merges to `main`. Every
-  package carries that version, and plugin wheels depend on the exact SDK
-  version from the same release.
+- Each release is one semver tag, `vX.Y.Z`, started by a maintainer. It bumps
+  and publishes only the packages with a releasable change since the last
+  release, and every plugin when the SDK changes, so a package's versions can
+  skip numbers. Each plugin depends on the exact SDK version it was built with.
+- The tag and a package's version are two different things. The tag names a
+  snapshot of the whole repository, the one the platform pins. A package's
+  version is the tag of the release that last published it, so
+  `hegemony-notification-webhook-presets` 0.3.5 is in Release v0.3.5 even when
+  a later tag left it unchanged. Each Release's notes end with a table of every
+  package and its version at that tag, marking the ones that Release published.
 - The platform pins the release tag it is built and tested against in its
   `.github/plugin-pins.json`, and its own release is refused when a pin is not a
   released tag.
@@ -91,7 +97,8 @@ reloads its entry points. Do not use `--system`; Hegemony runs from `/opt/venv`.
 ## Install From A Release
 
 Install the release your Hegemony version pins in its `.github/plugin-pins.json`
-(see [Compatibility](#compatibility)); the newest is on the
+at the versions that release holds (see [Compatibility](#compatibility)); the
+newest is on the
 [Releases page](https://github.com/hegemony-sh/hegemony-notification-plugins/releases).
 The SDK and the core transports are already in the Hegemony images, which is why the
 examples install with `--no-deps`. Both examples install both preset packs into the API
@@ -103,7 +110,9 @@ release workflow with trusted publishing and PEP 740 attestations, which PyPI
 shows on each file's page:
 
 ```bash
-VERSION=X.Y.Z   # a release tag without the leading v; see Compatibility
+# Each package's version, not the release tag; see Compatibility.
+SHOUTRRR_VERSION=X.Y.Z
+WEBHOOK_VERSION=X.Y.Z
 API_CONTAINER=<your API container name>
 WORKER_CONTAINER=<your worker container name>
 
@@ -111,8 +120,8 @@ failed=
 for CONTAINER in "${API_CONTAINER}" "${WORKER_CONTAINER}"; do
   docker exec -u root -it "${CONTAINER}" bash -lc "
 uv pip install --python /opt/venv/bin/python --no-deps \
-  hegemony-notification-shoutrrr-presets==${VERSION} \
-  hegemony-notification-webhook-presets==${VERSION}
+  hegemony-notification-shoutrrr-presets==${SHOUTRRR_VERSION} \
+  hegemony-notification-webhook-presets==${WEBHOOK_VERSION}
 "
   [ $? -eq 0 ] || { echo "Install failed in ${CONTAINER}; not restarting it." >&2; failed=1; break; }
   docker restart "${CONTAINER}"
@@ -130,7 +139,9 @@ Release instead, for example a release made before the
 packages were on PyPI, verify the downloaded wheels before installing them:
 
 ```bash
-VERSION=X.Y.Z   # a release tag without the leading v; see Compatibility
+# Each package's version; its wheel is in Release v<version>. See Compatibility.
+SHOUTRRR_VERSION=X.Y.Z
+WEBHOOK_VERSION=X.Y.Z
 API_CONTAINER=<your API container name>
 WORKER_CONTAINER=<your worker container name>
 
@@ -138,15 +149,16 @@ failed=
 for CONTAINER in "${API_CONTAINER}" "${WORKER_CONTAINER}"; do
   docker exec -u root -it "${CONTAINER}" bash -lc "
 set -euo pipefail
-version=${VERSION}
-base=https://github.com/hegemony-sh/hegemony-notification-plugins/releases/download/v\${version}
 tmp=\$(mktemp -d)
 cd \"\${tmp}\"
-curl -fsSLO \"\${base}/SHA256SUMS\"
 for wheel in \
-  hegemony_notification_shoutrrr_presets-\${version}-py3-none-any.whl \
-  hegemony_notification_webhook_presets-\${version}-py3-none-any.whl
+  hegemony_notification_shoutrrr_presets-${SHOUTRRR_VERSION}-py3-none-any.whl \
+  hegemony_notification_webhook_presets-${WEBHOOK_VERSION}-py3-none-any.whl
 do
+  version=\${wheel#*-}
+  version=\${version%%-*}
+  base=https://github.com/hegemony-sh/hegemony-notification-plugins/releases/download/v\${version}
+  curl -fsSL -o SHA256SUMS \"\${base}/SHA256SUMS\"
   curl -fsSLO \"\${base}/\${wheel}\"
   grep \"  \${wheel}$\" SHA256SUMS | sha256sum -c -
 done
@@ -202,8 +214,19 @@ or replacing the image.
 
 Each Hegemony release pins one release of this repository in its
 `.github/plugin-pins.json` and is built and tested against exactly that
-release. Install the release your platform pins; the newest one is on the
+release. Install the packages at the versions that release holds; the newest
+release is on the
 [Releases page](https://github.com/hegemony-sh/hegemony-notification-plugins/releases).
+
+A release bumps only the packages that changed in it, so a package's version is
+the one in its `pyproject.toml` at the pinned tag, which can be older than the
+tag. That version was published on PyPI and as Release `v<version>`. To read
+it, for example for `hegemony-notification-webhook-presets` at `v0.3.5`:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/hegemony-sh/hegemony-notification-plugins/v0.3.5/plugins/notification_webhook_presets/pyproject.toml \
+  | grep -m1 '^version'
+```
 
 | Hegemony | hegemony-notification-plugins |
 | --- | --- |
@@ -348,17 +371,18 @@ Run every configured pre-commit hook manually:
 task precommit
 ```
 
-Releases are cut automatically when a releasable change merges to `main`; see
-[Contributing](CONTRIBUTING.md#releasing). Do not bump versions or push tags by
-hand. `task version:set -- X.Y.Z` and `task version:verify -- vX.Y.Z` stay
-available for trying the lockstep bump locally.
+A maintainer starts a release with `task release:run`; it bumps and publishes
+only the packages with a releasable change since the last one (`task
+release:scope` lists them). See [Contributing](CONTRIBUTING.md#releasing). Do
+not bump versions or push tags by hand.
 
 ## Contributing, security and licence
 
 - Read [Contributing](CONTRIBUTING.md) first. Every commit needs a DCO sign-off
-  (`git commit -s`) and follows Conventional Commits, because merges to `main`
-  drive releases: `feat`, `fix`, `perf` and `revert` commits publish a new
-  version.
+  (`git commit -s`) and follows Conventional Commits, because commits drive
+  releases: a `feat`, `fix` or `perf` commit, or a `git revert` (with its
+  `This reverts commit <sha>.` line), touching a package publishes a new
+  version of it at the next release.
 - Report vulnerabilities privately, as [SECURITY.md](SECURITY.md) describes, and
   do not open public issues for them.
 - Participation is governed by the [Code of Conduct](CODE_OF_CONDUCT.md).

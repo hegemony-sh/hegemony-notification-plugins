@@ -24,8 +24,9 @@ dependencies = ["hegemony-notification-sdk>=0.3,<0.4"]
 my_plugin = "my_plugin:register"
 ```
 
-The SDK is released together with the plugins in this repository, under one
-version. From 0.3.3 on it is on PyPI
+The SDK is released from this repository with the plugins. A release that
+changes the SDK also releases every plugin, which pins the SDK's exact version;
+a release that does not leaves the SDK at its version. From 0.3.3 on it is on PyPI
 (`uv pip install hegemony-notification-sdk==X.Y.Z` or
 `pip install hegemony-notification-sdk==X.Y.Z`); the release workflow uploads
 releases after 0.3.3 with trusted publishing and PEP 740 attestations (0.3.3
