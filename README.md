@@ -59,8 +59,10 @@ Hegemony internals. See the [SDK README](packages/notification_sdk/README.md).
   snapshot of the whole repository, the one the platform pins. A package's
   version is the tag of the release that last published it, so
   `hegemony-notification-webhook-presets` 0.3.5 is in Release v0.3.5 even when
-  a later tag left it unchanged. Each Release's notes end with a table of every
-  package and its version at that tag, marking the ones that Release published.
+  a later tag left it unchanged. From the first release that bumps only the
+  changed packages, each Release's notes end with a table of every package and
+  its version at that tag, marking the ones that Release published; for an older
+  tag, read the versions from its `pyproject.toml` files.
 - The platform pins the release tag it is built and tested against in its
   `.github/plugin-pins.json`, and its own release is refused when a pin is not a
   released tag.
@@ -220,7 +222,8 @@ release is on the
 
 A release bumps only the packages that changed in it, so a package's version is
 the one in its `pyproject.toml` at the pinned tag, which can be older than the
-tag. That version was published on PyPI and as Release `v<version>`. To read
+tag. That version was published as Release `v<version>`, and on PyPI from 0.3.3
+on. To read
 it, for example for `hegemony-notification-webhook-presets` at `v0.3.5`:
 
 ```bash

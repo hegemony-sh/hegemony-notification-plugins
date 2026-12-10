@@ -141,6 +141,35 @@ def test_an_sdk_release_releases_every_plugin(repo):
     assert released[repo / "plugins" / "beta"] == []
 
 
+def test_a_branch_commit_hidden_by_history_simplification_is_found(repo):
+    # The branch's feat and an identical chore on main: the merge's tree
+    # matches its first parent, which plain path-limited git log simplifies away.
+    _git(repo, "checkout", "-q", "-b", "topic")
+    _commit(repo, "plugins/alpha/src.py", "feat(alpha): add")
+    _git(repo, "checkout", "-q", "-")
+    _commit(repo, "plugins/alpha/src.py", "chore: sync tree")
+    _git(repo, "merge", "-q", "--no-ff", "-m", "Merge branch topic", "topic")
+    assert _names(repo, release_scope.scope("v0.1.0")) == ["plugins/alpha"]
+
+
+def _revert_last(root: Path) -> None:
+    _git(root, "revert", "--no-edit", "HEAD")
+
+
+def test_a_commit_reverted_in_the_same_release_releases_nothing(repo):
+    _commit(repo, "plugins/alpha/src.py", "feat(alpha): add")
+    _revert_last(repo)
+    assert release_scope.scope("v0.1.0") == {}
+
+
+def test_a_revert_of_an_earlier_release_still_releases(repo):
+    _git(repo, "tag", "-d", "v0.1.0")
+    _commit(repo, "plugins/alpha/src.py", "feat(alpha): add")
+    _git(repo, "tag", "v0.1.0")
+    _revert_last(repo)
+    assert _names(repo, release_scope.scope("v0.1.0")) == ["plugins/alpha"]
+
+
 def test_the_first_release_releases_everything(repo):
     assert len(release_scope.scope(None)) == 3
 
@@ -211,6 +240,21 @@ def test_changelog_names_the_sdk_for_a_dependency_only_release():
     assert "### Dependencies\n\n- hegemony-notification-sdk 0.2.0" in text
 
 
+def test_changelog_keeps_a_fix_that_only_mentions_the_breaking_token_a_fix():
+    commits = [Commit("aaa1111", "fix: handle the literal BREAKING CHANGE: token")]
+    text = package_changelog.section("0.2.0", "2026-12-10", commits, None)
+    assert "### Bug fixes" in text and "### Breaking changes" not in text
+
+
+def test_changelog_gives_the_breaking_footer_note():
+    message = (
+        "chore(deps)!: bump\n\nBody.\n\nBREAKING CHANGE: needs\nPython 3.13\n"
+        "Signed-off-by: Test <test@example.invalid>"
+    )
+    text = package_changelog.section("0.2.0", "2026-12-10", [Commit("bbb2222", message)], None)
+    assert "### Breaking changes\n\n- bump: needs Python 3.13 (bbb2222)\n" in text
+
+
 def test_changelog_prepends_after_the_title(tmp_path):
     changelog = tmp_path / "CHANGELOG.md"
     package_changelog.prepend(changelog, "## 0.1.0 (2026-01-01)\n\n- old\n")
@@ -250,10 +294,12 @@ def test_plugins_depend_on_no_workspace_package_but_the_sdk():
     for plugin_dir in package_paths.PLUGIN_DIRS:
         with (plugin_dir / "pyproject.toml").open("rb") as file:
             dependencies = tomllib.load(file)["project"]["dependencies"]
+        # PEP 503: case, and any run of "-", "_" and ".", do not matter.
+        normalized = {re.sub(r"[-_.]+", "-", name).lower(): name for name in names.values()}
         internal = {
-            name
-            for name in names.values()
+            normalized[required]
             for dependency in dependencies
-            if re.match(rf"{re.escape(name)}\b(?!-)", dependency)
+            if (match := re.match(r"[A-Za-z0-9][A-Za-z0-9._-]*", dependency.strip()))
+            and (required := re.sub(r"[-_.]+", "-", match.group(0)).lower()) in normalized
         }
         assert internal == {sdk_name}, plugin_dir.name

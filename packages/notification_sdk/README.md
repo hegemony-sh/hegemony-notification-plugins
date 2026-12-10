@@ -31,7 +31,8 @@ a release that does not leaves the SDK at its version. From 0.3.3 on it is on Py
 `pip install hegemony-notification-sdk==X.Y.Z`); the release workflow uploads
 releases after 0.3.3 with trusted publishing and PEP 740 attestations (0.3.3
 itself was uploaded by hand, without them). From the first release after 0.3.3,
-each GitHub release carries the same wheel and sdist, a `SHA256SUMS` file and
+each GitHub release that publishes the SDK carries the same wheel and sdist (a
+release of only the plugins leaves them in the earlier SDK release), a `SHA256SUMS` file and
 the SLSA provenance bundle that `gh attestation verify` checks; earlier
 releases carry only the wheel and `SHA256SUMS` (plus the provenance bundle
 where one was made). While the major version is 0, an
