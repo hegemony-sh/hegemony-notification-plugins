@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = ">=3.11"
 resolution-markers = [
     "python_full_version >= '3.14'",
@@ -248,7 +248,7 @@ wheels = [
 
 [[package]]
 name = "hegemony-notification-core-transports"
-version = "0.3.5"
+version = "0.3.6"
 source = { editable = "plugins/notification_core_transports" }
 dependencies = [
     { name = "aiosmtplib" },

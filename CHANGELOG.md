@@ -1,3 +1,22 @@
+## [0.3.6](https://github.com/hegemony-sh/hegemony-notification-plugins/compare/v0.3.5...v0.3.6) (2026-12-13)
+
+### Bug Fixes
+
+* **core-transports:** keep Shoutrrr URL tokens out of send errors ([3028447](https://github.com/hegemony-sh/hegemony-notification-plugins/commit/302844725351e7f3270f979a4010a69971b92bb8))
+* **core-transports:** redact short and re-encoded Shoutrrr URL tokens ([4000197](https://github.com/hegemony-sh/hegemony-notification-plugins/commit/400019714fa9a7117d941f1d4b877407f6a6b73b))
+* **core-transports:** redact Slack and Pushover tokens Shoutrrr rebuilds ([1a1c670](https://github.com/hegemony-sh/hegemony-notification-plugins/commit/1a1c670bb6c8e788e3a69382ed2760eb71cedef5))
+* **core-transports:** set Date and Message-ID on email notifications ([c43465f](https://github.com/hegemony-sh/hegemony-notification-plugins/commit/c43465fa8c7995c85d58c1548440ce6c180c638e))
+
+
+### Package versions at this tag
+
+| Package | Version | Published by this release |
+| --- | --- | --- |
+| `hegemony-notification-sdk` | 0.3.5 |  |
+| `hegemony-notification-core-transports` | 0.3.6 | yes |
+| `hegemony-notification-shoutrrr-presets` | 0.3.5 |  |
+| `hegemony-notification-webhook-presets` | 0.3.5 |  |
+
 ## [0.3.5](https://github.com/hegemony-sh/hegemony-notification-plugins/compare/v0.3.4...v0.3.5) (2026-12-03)
 
 ### Bug Fixes
