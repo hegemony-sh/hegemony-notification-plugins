@@ -109,9 +109,11 @@ def _sends_title_separately(url: str) -> bool:
     except ValueError:
         return False
     service = parsed.scheme.lower().partition("+")[0]
-    query = {
-        key.lower(): value for key, _, value in (p.partition("=") for p in parsed.query.split("&"))
-    }
+    # Shoutrrr decodes the query before it reads it, and takes a key's first value.
+    query: dict[str, str] = {}
+    for pair in parsed.query.split("&"):
+        key, _, value = pair.partition("=")
+        query.setdefault(unquote_plus(key).lower(), unquote_plus(value))
     if service == "generic":
         titled = query.get("template", "").lower() == _GENERIC_TITLED_TEMPLATE
     else:
@@ -161,8 +163,10 @@ async def send(ctx: NotificationSendContext) -> None:
     # "--message -" reads the message from stdin; the URL comes from SHOUTRRR_URL.
     cmd = [binary, "send", "--message", "-"]
     # A title field holds one line (ntfy sends it as an HTTP header), so a title with a
-    # line break stays in the text.
-    if title and "\n" not in title and "\r" not in title and _sends_title_separately(url):
+    # line break stays in the text. With no body the title stays in the text too:
+    # services such as Gotify refuse an empty message.
+    separate = title and body and "\n" not in title and "\r" not in title
+    if separate and _sends_title_separately(url):
         # "=" keeps a title that starts with "-" from being read as a flag.
         cmd.append(f"--title={title}")
         message = body

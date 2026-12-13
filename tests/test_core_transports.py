@@ -175,6 +175,11 @@ async def test_shoutrrr_sends_the_title_to_services_with_a_title_field(url):
         "ntfy://ntfy.example.com/alerts?Title=Ops",
         "smtp://mail.example.com:587/?from=a@example.com&to=b@example.com&subject=Alert",
         "generic://hooks.example.com/x?template=json&title=Ops",
+        # Shoutrrr decodes the key, so an encoded title key still sets the title.
+        "gotify://gotify.example.com/AnAppTokenXXXX?%74itle=Ops",
+        "generic://hooks.example.com/x?template=json&%73ubject=Ops",
+        # Shoutrrr reads a key's first value.
+        "generic://hooks.example.com/x?template=plain&template=json",
     ],
 )
 async def test_shoutrrr_puts_the_title_in_the_text_for_other_services(url):
@@ -190,6 +195,24 @@ async def test_shoutrrr_title_with_a_line_break_stays_in_the_text():
     )
     assert args[2:] == ["--message", "-"]
     assert stdin == "two\nlines\n\nB"
+
+
+@pytest.mark.asyncio
+async def test_shoutrrr_title_with_no_body_stays_in_the_text():
+    """Gotify refuses an empty message, so the title is not sent on its own."""
+    args, _, stdin = await _run_shoutrrr(
+        "gotify://gotify.example.com/AnAppTokenXXXX", title="Run 7", body=""
+    )
+    assert args[2:] == ["--message", "-"]
+    assert stdin == "Run 7\n\n"
+
+
+@pytest.mark.asyncio
+async def test_shoutrrr_reads_the_first_template_value():
+    args, _, _ = await _run_shoutrrr(
+        "generic://hooks.example.com/x?template=json&template=plain", title="T", body="B"
+    )
+    assert args[-1] == "--title=T"
 
 
 @pytest.mark.asyncio
