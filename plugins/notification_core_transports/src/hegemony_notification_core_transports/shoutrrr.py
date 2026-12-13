@@ -12,49 +12,62 @@ URL is supplied as a secret reference and resolved by the host at send time.
 import asyncio
 import logging
 import os
+import re
 import shutil
-from urllib.parse import parse_qsl, unquote, urlsplit
+from urllib.parse import quote, quote_plus, unquote, unquote_plus, urlsplit
 
 from hegemony_notification_sdk import NotificationSendContext
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_SHOUTRRR_TIMEOUT_SECONDS = 30
-# Path segments and query values shorter than this are left in error messages:
-# they are words such as "hooks" or "yes", not credentials.
-_MIN_REDACTED_LENGTH = 6
 _REDACTED = "<redacted>"
+# Characters that can continue a URL token. A secret this short or shorter is
+# redacted only where it stands alone, so a short token ("k9X2q") goes without
+# garbling the words around it; a longer one is redacted wherever it appears,
+# even glued to text (Telegram's ``/bot<token>/``).
+_TOKEN_CHARS = "A-Za-z0-9._~%+-"
+_SHORT_SECRET_LENGTH = 6
+
+
+def _spellings(value: str) -> set[str]:
+    """``value`` as Shoutrrr may print it: raw, decoded and re-encoded."""
+    forms = {value, unquote(value), unquote_plus(value)}
+    for form in list(forms):
+        forms |= {quote(form, safe=""), quote(form, safe="/"), quote_plus(form)}
+    return forms
 
 
 def _url_secrets(url: str) -> list[str]:
     """The parts of a Shoutrrr URL that can hold a credential, longest first.
 
     Shoutrrr's errors quote the request it made, and services put the URL's
-    tokens into that request's URL (a webhook path, ``/bot<token>/``, a query).
+    tokens into that request's URL (a webhook path, ``/bot<token>/``, a query),
+    re-encoded. Any userinfo, path segment or query value can be a token, however
+    short, so all of them are redacted.
     """
     fragments = {url}
     try:
         parsed = urlsplit(url)
-        fragments.update(
-            part for part in (parsed.username, parsed.password) if part and len(part) >= 3
-        )
-        fragments.update(
-            segment for segment in parsed.path.split("/") if len(segment) >= _MIN_REDACTED_LENGTH
-        )
-        fragments.update(
-            value for _, value in parse_qsl(parsed.query) if len(value) >= _MIN_REDACTED_LENGTH
-        )
+        fragments.update(part for part in (parsed.username, parsed.password) if part)
+        fragments.update(parsed.path.split("/"))
+        for pair in parsed.query.split("&"):
+            fragments.add(pair.partition("=")[2])
     except ValueError:
         # An unparsable URL still has its whole text redacted (``fragments`` starts
         # with it); there are just no parts to pick out of it.
         pass
-    fragments |= {unquote(fragment) for fragment in fragments}
-    return sorted((f for f in fragments if f), key=len, reverse=True)
+    spelled = {form for fragment in fragments if fragment for form in _spellings(fragment)}
+    return sorted((f for f in spelled if f), key=len, reverse=True)
 
 
 def _redact(text: str, url: str) -> str:
     for fragment in _url_secrets(url):
-        text = text.replace(fragment, _REDACTED)
+        if len(fragment) > _SHORT_SECRET_LENGTH:
+            text = text.replace(fragment, _REDACTED)
+        else:
+            pattern = rf"(?<![{_TOKEN_CHARS}]){re.escape(fragment)}(?![{_TOKEN_CHARS}])"
+            text = re.sub(pattern, _REDACTED, text)
     return text
 
 

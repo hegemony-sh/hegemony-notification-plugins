@@ -118,6 +118,18 @@ async def test_shoutrrr_resolves_url_and_invokes_binary():
             "GET https://hooks.example.com/x?token=query-secret-1: 500",
             ["query-secret-1"],
         ),
+        # A short path token is still a credential.
+        (
+            "generic://hooks.example.com/hooks/k9X2q",
+            'Post "https://hooks.example.com/hooks/k9X2q": dial tcp: connection refused',
+            ["k9X2q"],
+        ),
+        # Shoutrrr re-encodes the query in the request URL it reports.
+        (
+            "generic://hooks.example.com/x?token=query%2Fsecret%2B123",
+            'Post "https://hooks.example.com/x?token=query%2Fsecret%2B123": connection refused',
+            ["query%2Fsecret%2B123", "query/secret+123"],
+        ),
     ],
 )
 async def test_shoutrrr_failure_does_not_reveal_url_secrets(url, stderr, secrets):
