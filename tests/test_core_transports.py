@@ -5,6 +5,7 @@
 
 """Tests for the core transports plugin: registration + send paths via injected services."""
 
+import re
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -41,7 +42,9 @@ class FakeServices:
     def render_message(
         self, template: str, *, title: str, body: str, escape_json_strings: bool = False
     ) -> str:
-        return template.replace("{{ title }}", title).replace("{{ body }}", body)
+        # One pass, as the worker splices: a value's own placeholder stays text.
+        values = {"title": title, "body": body}
+        return re.sub(r"{{\s*(title|body)\s*}}", lambda m: values[m.group(1)], template)
 
     async def render_template(self, template: str) -> str:
         return template

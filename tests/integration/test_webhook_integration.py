@@ -258,6 +258,20 @@ async def test_text_payload_template_is_sent_verbatim(host: PluginHost, http_rec
     assert request.body.decode() == 'title=a "b"\nbody=c\nd'
 
 
+async def test_placeholder_in_the_title_is_not_expanded(host: PluginHost, http_receiver: Receiver):
+    """The host splices title and body in one pass: a title's own "{{ body }}" stays text."""
+    path, route = http_receiver.route()
+    config = _base(
+        http_receiver,
+        path,
+        payload_template="title={{ title }}\nbody={{ body }}",
+        headers={"Content-Type": "text/plain; charset=utf-8"},
+    )
+    await host.send("outgoing_webhook", config, title="Got {{ body }}", body="{{ title }}")
+    [request] = route.requests
+    assert request.body.decode() == "title=Got {{ body }}\nbody={{ title }}"
+
+
 async def test_server_errors_are_retried_with_backoff(host: PluginHost, http_receiver: Receiver):
     path, route = http_receiver.route(statuses=[503, 502])
     config = _base(http_receiver, path, retry_count=3, retry_backoff_seconds=0.2)
