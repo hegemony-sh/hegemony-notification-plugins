@@ -117,6 +117,25 @@ async def test_email_resolves_config_and_sends():
 
 
 @pytest.mark.asyncio
+async def test_email_sets_date_and_message_id():
+    from email.utils import parsedate_to_datetime
+
+    from hegemony_notification_core_transports import email
+
+    config = {
+        "to": ["ops@example.com"],
+        "from": "Hegemony <noreply@example.com>",
+        "smtp_host_ref": "smtp.x",
+    }
+    with patch("aiosmtplib.send", new_callable=AsyncMock) as send_mock:
+        await email.send(_ctx(config, FakeServices()))
+    message = send_mock.call_args.args[0]
+    assert parsedate_to_datetime(message["Date"]).utcoffset() is not None
+    assert message["Message-ID"].startswith("<")
+    assert message["Message-ID"].endswith("@example.com>")
+
+
+@pytest.mark.asyncio
 async def test_email_uses_the_configured_port_and_encryption():
     from hegemony_notification_core_transports import email
 
