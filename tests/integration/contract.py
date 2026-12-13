@@ -221,13 +221,17 @@ class Target(Protocol):
     destination_type: str
     secrets: dict[str, str]
 
-    def config(self) -> dict[str, Any]: ...
+    def config(self) -> dict[str, Any]:
+        """The destination config that reaches this target."""
 
-    def expected(self, title: str, body: str) -> Received: ...
+    def expected(self, title: str, body: str) -> Received:
+        """How a message sent with this title and body looks once it arrives."""
 
-    async def received(self, marker: str) -> list[Received]: ...
+    async def received(self, marker: str) -> list[Received]:
+        """The messages that arrived carrying ``marker``, read back from the target."""
 
-    def rejected_config(self) -> dict[str, Any] | None: ...
+    def rejected_config(self) -> dict[str, Any] | None:
+        """A config whose credential the target refuses, or None if it takes any."""
 
 
 async def wait_for(target: Target, marker: str, count: int = 1) -> list[Received]:
