@@ -12,13 +12,75 @@ URL is supplied as a secret reference and resolved by the host at send time.
 import asyncio
 import logging
 import os
+import re
 import shutil
+from urllib.parse import quote, quote_plus, unquote, unquote_plus, urlsplit
 
 from hegemony_notification_sdk import NotificationSendContext
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_SHOUTRRR_TIMEOUT_SECONDS = 30
+_REDACTED = "<redacted>"
+# Characters that can continue a URL token. A secret this short or shorter is
+# redacted only where it stands alone, so a short token ("k9X2q") goes without
+# garbling the words around it; a longer one is redacted wherever it appears,
+# even glued to text (Telegram's ``/bot<token>/``).
+_TOKEN_CHARS = "A-Za-z0-9._~%+-"
+_SHORT_SECRET_LENGTH = 6
+
+
+def _spellings(value: str) -> set[str]:
+    """``value`` as Shoutrrr may print it: raw, decoded and re-encoded."""
+    forms = {value, unquote(value), unquote_plus(value)}
+    for form in list(forms):
+        forms |= {quote(form, safe=""), quote(form, safe="/"), quote_plus(form)}
+    return forms
+
+
+def _url_secrets(url: str) -> list[str]:
+    """The parts of a Shoutrrr URL that can hold a credential, longest first.
+
+    Shoutrrr's errors quote the request it made, and services put the URL's
+    tokens into that request's URL (a webhook path, ``/bot<token>/``, a query),
+    re-encoded. Any userinfo, path segment or query value can be a token, however
+    short, so all of them are redacted.
+    """
+    fragments = {url}
+    try:
+        parsed = urlsplit(url)
+        # A host without a dot is no DNS name but a token (Slack's legacy first
+        # part, Pushover's user key).
+        # ``hostname`` is lower-cased, so take the host as written.
+        written_host = parsed.netloc.rpartition("@")[2].partition(":")[0]
+        host = written_host if written_host and "." not in written_host else None
+        for part in (parsed.username, parsed.password, host):
+            if part:
+                fragments.add(part)
+                # Services rebuild a joined token (Slack's ``T-B-X``) as path
+                # segments, so its long parts are secrets on their own.
+                fragments.update(
+                    piece for piece in re.split(r"[-/:]", part) if len(piece) > _SHORT_SECRET_LENGTH
+                )
+        fragments.update(parsed.path.split("/"))
+        for pair in parsed.query.split("&"):
+            fragments.add(pair.partition("=")[2])
+    except ValueError:
+        # An unparsable URL still has its whole text redacted (``fragments`` starts
+        # with it); there are just no parts to pick out of it.
+        pass
+    spelled = {form for fragment in fragments if fragment for form in _spellings(fragment)}
+    return sorted((f for f in spelled if f), key=len, reverse=True)
+
+
+def _redact(text: str, url: str) -> str:
+    for fragment in _url_secrets(url):
+        if len(fragment) > _SHORT_SECRET_LENGTH:
+            text = text.replace(fragment, _REDACTED)
+        else:
+            pattern = rf"(?<![{_TOKEN_CHARS}]){re.escape(fragment)}(?![{_TOKEN_CHARS}])"
+            text = re.sub(pattern, _REDACTED, text)
+    return text
 
 
 def _get_shoutrrr_binary() -> str:
@@ -75,7 +137,7 @@ async def send(ctx: NotificationSendContext) -> None:
             raise TimeoutError(f"Shoutrrr command timed out after {timeout}s") from None
 
         if process.returncode != 0:
-            error_msg = stderr.decode().strip() or stdout.decode().strip()
+            error_msg = _redact(stderr.decode().strip() or stdout.decode().strip(), url)
             raise RuntimeError(f"Shoutrrr failed (exit {process.returncode}): {error_msg}")
 
         logger.info("Shoutrrr notification sent successfully via %s", url_ref)

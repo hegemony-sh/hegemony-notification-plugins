@@ -95,6 +95,80 @@ async def test_shoutrrr_resolves_url_and_invokes_binary():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("url", "stderr", "secrets"),
+    [
+        (
+            "generic://hooks.example.com/hooks/tok-0123456789?disabletls=yes",
+            'Post "http://hooks.example.com/hooks/tok-0123456789": connection refused',
+            ["tok-0123456789"],
+        ),
+        (
+            "telegram://110201543:AAHdqTcvCH1vGWJx@telegram?chats=1",
+            'Post "https://api.telegram.org/bot110201543:AAHdqTcvCH1vGWJx/sendMessage": EOF',
+            ["110201543", "AAHdqTcvCH1vGWJx"],
+        ),
+        (
+            "ntfy://ops:pa%24%24word-1@ntfy.example.com/alerts",
+            "auth failed for ops:pa$$word-1",
+            ["pa$$word-1", "pa%24%24word-1"],
+        ),
+        (
+            "generic://hooks.example.com/x?token=query-secret-1",
+            "GET https://hooks.example.com/x?token=query-secret-1: 500",
+            ["query-secret-1"],
+        ),
+        # A short path token is still a credential.
+        (
+            "generic://hooks.example.com/hooks/k9X2q",
+            'Post "https://hooks.example.com/hooks/k9X2q": dial tcp: connection refused',
+            ["k9X2q"],
+        ),
+        # Slack's legacy form keeps the first token part in the host.
+        (
+            "slack://T0A1B2C3D/B0A1B2C3D/AbCdEfGhIjKlMnOpQrStUvWx",
+            'Post "https://hooks.example.com/services/T0A1B2C3D/B0A1B2C3D/AbCdEfGhIjKlMnOpQrStUvWx"',
+            ["T0A1B2C3D", "B0A1B2C3D", "AbCdEfGhIjKlMnOpQrStUvWx"],
+        ),
+        # Its current form joins the parts with dashes; the request splits them by "/".
+        (
+            "slack://hook:T0A1B2C3D-B0A1B2C3D-AbCdEfGhIjKlMnOpQrStUvWx@webhook",
+            'Post "https://hooks.example.com/services/T0A1B2C3D/B0A1B2C3D/AbCdEfGhIjKlMnOpQrStUvWx"',
+            ["T0A1B2C3D", "B0A1B2C3D", "AbCdEfGhIjKlMnOpQrStUvWx"],
+        ),
+        # Pushover's user key is the URL's host.
+        (
+            "pushover://shoutrrr:aTokenValue123@uUserKey456/",
+            "user uUserKey456 rejected token aTokenValue123",
+            ["uUserKey456", "aTokenValue123"],
+        ),
+        # Shoutrrr re-encodes the query in the request URL it reports.
+        (
+            "generic://hooks.example.com/x?token=query%2Fsecret%2B123",
+            'Post "https://hooks.example.com/x?token=query%2Fsecret%2B123": connection refused',
+            ["query%2Fsecret%2B123", "query/secret+123"],
+        ),
+    ],
+)
+async def test_shoutrrr_failure_does_not_reveal_url_secrets(url, stderr, secrets):
+    from hegemony_notification_core_transports import shoutrrr
+
+    services = FakeServices(secrets={"{{ secret('vault://sh') }}": url})
+    proc = MagicMock()
+    proc.communicate = AsyncMock(return_value=(b"", stderr.encode()))
+    proc.returncode = 69
+    with (
+        patch.object(shoutrrr.shutil, "which", return_value="/usr/bin/shoutrrr"),
+        patch.object(shoutrrr.asyncio, "create_subprocess_exec", return_value=proc),
+        pytest.raises(RuntimeError, match=r"Shoutrrr failed \(exit 69\)") as info,
+    ):
+        await shoutrrr.send(_ctx({"url_secret": "{{ secret('vault://sh') }}"}, services))
+    for secret in secrets:
+        assert secret not in str(info.value)
+    assert "<redacted>" in str(info.value)
+
+
+@pytest.mark.asyncio
 async def test_email_resolves_config_and_sends():
     from hegemony_notification_core_transports import email
 
@@ -114,6 +188,25 @@ async def test_email_resolves_config_and_sends():
         "ops@example.com",
         "noreply@example.com",
     }
+
+
+@pytest.mark.asyncio
+async def test_email_sets_date_and_message_id():
+    from email.utils import parsedate_to_datetime
+
+    from hegemony_notification_core_transports import email
+
+    config = {
+        "to": ["ops@example.com"],
+        "from": "Hegemony <noreply@example.com>",
+        "smtp_host_ref": "smtp.x",
+    }
+    with patch("aiosmtplib.send", new_callable=AsyncMock) as send_mock:
+        await email.send(_ctx(config, FakeServices()))
+    message = send_mock.call_args.args[0]
+    assert parsedate_to_datetime(message["Date"]).utcoffset() is not None
+    assert message["Message-ID"].startswith("<")
+    assert message["Message-ID"].endswith("@example.com>")
 
 
 @pytest.mark.asyncio

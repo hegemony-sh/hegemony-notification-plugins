@@ -94,8 +94,9 @@ jobs:
       - name: Type check
         run: uv run ty check
 
+      # The integration tests need live services: integration.yml runs them.
       - name: Run tests
-        run: uv run pytest -v --tb=short
+        run: uv run pytest -v --tb=short -m "not integration"
 
       - name: Replay fuzz regression corpus
         run: uv run --frozen --group fuzz python fuzz/run_campaign.py --seconds 0

@@ -12,7 +12,9 @@ services, never by this plugin directly.
 """
 
 import logging
+from datetime import UTC, datetime
 from email.message import EmailMessage
+from email.utils import format_datetime, make_msgid, parseaddr
 from typing import Any
 
 from hegemony_notification_sdk import NotificationSendContext, NotificationServices
@@ -132,6 +134,12 @@ async def send(ctx: NotificationSendContext) -> None:
     # Title/body (incl. any per-destination override) are finalized by the host before
     # dispatch; the transport just renders them.
     msg["Subject"] = title
+    # RFC 5322 requires a Date, and mail filters penalize a message without a
+    # Message-ID; neither aiosmtplib nor every relay adds them. The ID's domain is
+    # the sender's, so it never names the worker's own host.
+    msg["Date"] = format_datetime(datetime.now(UTC))
+    sender_domain = parseaddr(from_addr)[1].rpartition("@")[2]
+    msg["Message-ID"] = make_msgid(domain=sender_domain or "localhost")
     msg.set_content(body)
 
     all_recipients = to_addrs + cc_addrs
