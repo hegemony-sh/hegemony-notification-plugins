@@ -124,6 +124,24 @@ async def test_shoutrrr_resolves_url_and_invokes_binary():
             'Post "https://hooks.example.com/hooks/k9X2q": dial tcp: connection refused',
             ["k9X2q"],
         ),
+        # Slack's legacy form keeps the first token part in the host.
+        (
+            "slack://T0A1B2C3D/B0A1B2C3D/AbCdEfGhIjKlMnOpQrStUvWx",
+            'Post "https://hooks.example.com/services/T0A1B2C3D/B0A1B2C3D/AbCdEfGhIjKlMnOpQrStUvWx"',
+            ["T0A1B2C3D", "B0A1B2C3D", "AbCdEfGhIjKlMnOpQrStUvWx"],
+        ),
+        # Its current form joins the parts with dashes; the request splits them by "/".
+        (
+            "slack://hook:T0A1B2C3D-B0A1B2C3D-AbCdEfGhIjKlMnOpQrStUvWx@webhook",
+            'Post "https://hooks.example.com/services/T0A1B2C3D/B0A1B2C3D/AbCdEfGhIjKlMnOpQrStUvWx"',
+            ["T0A1B2C3D", "B0A1B2C3D", "AbCdEfGhIjKlMnOpQrStUvWx"],
+        ),
+        # Pushover's user key is the URL's host.
+        (
+            "pushover://shoutrrr:aTokenValue123@uUserKey456/",
+            "user uUserKey456 rejected token aTokenValue123",
+            ["uUserKey456", "aTokenValue123"],
+        ),
         # Shoutrrr re-encodes the query in the request URL it reports.
         (
             "generic://hooks.example.com/x?token=query%2Fsecret%2B123",

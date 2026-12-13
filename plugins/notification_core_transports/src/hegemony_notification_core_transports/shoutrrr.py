@@ -49,7 +49,19 @@ def _url_secrets(url: str) -> list[str]:
     fragments = {url}
     try:
         parsed = urlsplit(url)
-        fragments.update(part for part in (parsed.username, parsed.password) if part)
+        # A host without a dot is no DNS name but a token (Slack's legacy first
+        # part, Pushover's user key).
+        # ``hostname`` is lower-cased, so take the host as written.
+        written_host = parsed.netloc.rpartition("@")[2].partition(":")[0]
+        host = written_host if written_host and "." not in written_host else None
+        for part in (parsed.username, parsed.password, host):
+            if part:
+                fragments.add(part)
+                # Services rebuild a joined token (Slack's ``T-B-X``) as path
+                # segments, so its long parts are secrets on their own.
+                fragments.update(
+                    piece for piece in re.split(r"[-/:]", part) if len(piece) > _SHORT_SECRET_LENGTH
+                )
         fragments.update(parsed.path.split("/"))
         for pair in parsed.query.split("&"):
             fragments.add(pair.partition("=")[2])
