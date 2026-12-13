@@ -45,6 +45,8 @@ def _url_secrets(url: str) -> list[str]:
             value for _, value in parse_qsl(parsed.query) if len(value) >= _MIN_REDACTED_LENGTH
         )
     except ValueError:
+        # An unparsable URL still has its whole text redacted (``fragments`` starts
+        # with it); there are just no parts to pick out of it.
         pass
     fragments |= {unquote(fragment) for fragment in fragments}
     return sorted((f for f in fragments if f), key=len, reverse=True)
