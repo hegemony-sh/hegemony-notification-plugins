@@ -374,6 +374,10 @@ Run the local equivalent of CI:
 task ci
 ```
 
+The integration tests send through each transport to real services (Mailpit,
+ntfy, Gotify, Mattermost, an HTTP(S) receiver) in Docker; `task test` skips
+them. See [Integration tests](CONTRIBUTING.md#integration-tests).
+
 Run every configured pre-commit hook manually:
 
 ```bash

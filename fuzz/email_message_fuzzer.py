@@ -38,7 +38,14 @@ with atheris.instrument_imports(
 
 SENDER = "noreply@example.com"
 PASSWORD = "synthetic-smtp-secret"
-EXPECTED_HEADERS = ["Content-Transfer-Encoding", "Content-Type", "From", "MIME-Version"]
+EXPECTED_HEADERS = [
+    "Content-Transfer-Encoding",
+    "Content-Type",
+    "Date",
+    "From",
+    "MIME-Version",
+    "Message-ID",
+]
 SURROGATE = re.compile("[\ud800-\udfff]")
 
 

@@ -1,0 +1,332 @@
+# SPDX-FileCopyrightText: 2025-2026 Rexonix s.r.o.
+# SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+name: Integration
+
+# Each notification transport and preset against a real service. Every service
+# here is self-hosted: scripts/run_integration.py starts it in a throwaway
+# container on loopback (or, for webhooks, runs a recording HTTP(S) receiver in
+# the test process), so no job needs a secret and a fork's pull request runs
+# them like any other. Cloud-only services (Slack, Teams, Discord, Telegram,
+# Webex, Pushover) are not called; their presets are checked against the
+# receiver or with `shoutrrr verify`.
+#
+# The pinned versions run on every push to `main`, nightly and by hand. A pull
+# request runs only the targets it can affect (scripts/integration_scope.py):
+# the transport or preset it changes, or all of them when it changes what they
+# share. The nightly run also tries each server's `latest` image, so a new
+# release that breaks a transport shows up before a user meets it; when it
+# passes, add the new version to the pinned list.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "41 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: integration-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+env:
+  PYTHON_VERSION: "3.14"
+  # uv reads UV_PYTHON; keep it equal to PYTHON_VERSION, as ci.yml does.
+  UV_PYTHON: "3.14"
+
+# Every job runs on GitHub-hosted ubuntu-latest on purpose, not vars.CI_RUNNER:
+# the jobs need Docker, and a fork's pull request must not run on the
+# self-hosted host (see ci.yml). The runner image ships Go, which builds the
+# pinned shoutrrr release (scripts/install_shoutrrr.py).
+jobs:
+  # Which targets this run tests: on a pull request, those its changes can
+  # affect; otherwise all of them.
+  changes:
+    name: Choose integration jobs
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      email: ${{ steps.scope.outputs.email }}
+      webhook: ${{ steps.scope.outputs.webhook }}
+      shoutrrr: ${{ steps.scope.outputs.shoutrrr }}
+      ntfy: ${{ steps.scope.outputs.ntfy }}
+      gotify: ${{ steps.scope.outputs.gotify }}
+      mattermost: ${{ steps.scope.outputs.mattermost }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          persist-credentials: false
+          # A pull request checks out its merge commit; the first parent is the
+          # base branch, so the two commits give exactly the request's changes.
+          # --no-renames lists both sides of a move, so moving a file out of a
+          # plugin still tests that plugin.
+          fetch-depth: 2
+
+      - name: Choose the targets
+        id: scope
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            git diff --name-only --no-renames HEAD^1 HEAD | python3 scripts/integration_scope.py >> "$GITHUB_OUTPUT"
+          else
+            python3 scripts/integration_scope.py --all >> "$GITHUB_OUTPUT"
+          fi
+          cat "$GITHUB_OUTPUT"
+
+  # The email transport against Mailpit: plain SMTP, STARTTLS with SMTP AUTH,
+  # and implicit TLS with SMTP AUTH, three servers per job.
+  email:
+    name: email (mailpit ${{ matrix.version }})
+    needs: changes
+    if: needs.changes.outputs.email == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        # Recent minor releases. Drop the oldest when a new one is added.
+        version: ["v1.33.1", "v1.34.1", "v1.35.0"]
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@5a095e7a2014a4212f075830d4f7277575a9d098 # v7
+        with:
+          version: "0.9.28"
+
+      - name: Install dependencies
+        run: uv sync --frozen --all-packages
+
+      - name: Run integration tests
+        env:
+          IMAGE: axllent/mailpit:${{ matrix.version }}
+        run: uv run python scripts/run_integration.py email --image "$IMAGE"
+
+  # The outgoing_webhook transport and the webhook presets against a recording
+  # HTTP(S) receiver the tests run; no container, so no version matrix.
+  webhook:
+    name: webhook (local receiver)
+    needs: changes
+    if: needs.changes.outputs.webhook == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@5a095e7a2014a4212f075830d4f7277575a9d098 # v7
+        with:
+          version: "0.9.28"
+
+      - name: Install dependencies
+        run: uv sync --frozen --all-packages
+
+      - name: Run integration tests
+        run: uv run python scripts/run_integration.py webhook
+
+  # The shoutrrr transport through the real binary to the local receiver, and
+  # every Shoutrrr preset's URL through `shoutrrr verify`.
+  shoutrrr:
+    name: shoutrrr (generic webhook, presets)
+    needs: changes
+    if: needs.changes.outputs.shoutrrr == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@5a095e7a2014a4212f075830d4f7277575a9d098 # v7
+        with:
+          version: "0.9.28"
+
+      - name: Install dependencies
+        run: uv sync --frozen --all-packages
+
+      - name: Install shoutrrr
+        run: uv run python scripts/install_shoutrrr.py
+
+      - name: Run integration tests
+        run: uv run python scripts/run_integration.py shoutrrr
+
+  # The shoutrrr transport against self-hosted push and chat servers, through
+  # the real binary, one job per server version.
+  ntfy:
+    name: ntfy (ntfy ${{ matrix.version }})
+    needs: changes
+    if: needs.changes.outputs.ntfy == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ["v2.37.2", "v2.38.4"]
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@5a095e7a2014a4212f075830d4f7277575a9d098 # v7
+        with:
+          version: "0.9.28"
+
+      - name: Install dependencies
+        run: uv sync --frozen --all-packages
+
+      - name: Install shoutrrr
+        run: uv run python scripts/install_shoutrrr.py
+
+      - name: Run integration tests
+        env:
+          TARGET: ntfy
+          IMAGE: binwiederhier/ntfy:${{ matrix.version }}
+        run: uv run python scripts/run_integration.py "$TARGET" --image "$IMAGE"
+
+  gotify:
+    name: gotify (gotify ${{ matrix.version }})
+    needs: changes
+    if: needs.changes.outputs.gotify == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ["2.9.1", "3.1.1", "3.2.0"]
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@5a095e7a2014a4212f075830d4f7277575a9d098 # v7
+        with:
+          version: "0.9.28"
+
+      - name: Install dependencies
+        run: uv sync --frozen --all-packages
+
+      - name: Install shoutrrr
+        run: uv run python scripts/install_shoutrrr.py
+
+      - name: Run integration tests
+        env:
+          TARGET: gotify
+          IMAGE: gotify/server:${{ matrix.version }}
+        run: uv run python scripts/run_integration.py "$TARGET" --image "$IMAGE"
+
+  # The Extended Support Releases and the newest feature release, in the
+  # all-in-one image (server and its database in one container).
+  mattermost:
+    name: mattermost (mattermost-preview ${{ matrix.version }})
+    needs: changes
+    if: needs.changes.outputs.mattermost == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ["10.11.26", "11.7.16", "12.2.0"]
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@5a095e7a2014a4212f075830d4f7277575a9d098 # v7
+        with:
+          version: "0.9.28"
+
+      - name: Install dependencies
+        run: uv sync --frozen --all-packages
+
+      - name: Install shoutrrr
+        run: uv run python scripts/install_shoutrrr.py
+
+      - name: Run integration tests
+        env:
+          TARGET: mattermost
+          IMAGE: mattermost/mattermost-preview:${{ matrix.version }}
+        run: uv run python scripts/run_integration.py "$TARGET" --image "$IMAGE"
+
+  # Each server's `latest` image, nightly and by hand.
+  latest:
+    name: ${{ matrix.target }} latest
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [email, ntfy, gotify, mattermost]
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@5a095e7a2014a4212f075830d4f7277575a9d098 # v7
+        with:
+          version: "0.9.28"
+
+      - name: Install dependencies
+        run: uv sync --frozen --all-packages
+
+      - name: Install shoutrrr
+        if: matrix.target != 'email'
+        run: uv run python scripts/install_shoutrrr.py
+
+      # No --image: the script's default for each target is its `latest` tag.
+      - name: Run integration tests
+        env:
+          TARGET: ${{ matrix.target }}
+        run: uv run python scripts/run_integration.py "$TARGET"
