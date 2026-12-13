@@ -367,6 +367,110 @@ async def test_email_without_a_sender_is_refused(sender):
     send_mock.assert_not_awaited()
 
 
+# A throwaway self-signed CA certificate (no key kept), for the CA setting's tests.
+TEST_CA_PEM = (
+    "-----BEGIN CERTIFICATE-----\n"
+    "MIIBwjCCAWmgAwIBAgIUeSMFkTw1p3U6XWoYy5zwnM19ggkwCgYIKoZIzj0EAwIw\n"
+    "NjEeMBwGA1UEAwwVSGVnZW1vbnkgdW5pdC10ZXN0IENBMRQwEgYDVQQKDAtleGFt\n"
+    "cGxlLmNvbTAgFw0yNjEyMTMxMTI5NDZaGA8yMTI2MTExOTExMjk0NlowNjEeMBwG\n"
+    "A1UEAwwVSGVnZW1vbnkgdW5pdC10ZXN0IENBMRQwEgYDVQQKDAtleGFtcGxlLmNv\n"
+    "bTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABDf5vy+qc7oUuqjq6r4/2i7swQab\n"
+    "chJsm3XKCuByk1XBnk6oWEUBzc/9uZBgngzCgPoio7qdrpjhLknNofM0XxijUzBR\n"
+    "MB0GA1UdDgQWBBR1XbluUs1O1lqtiK32OXC2zPsU5jAfBgNVHSMEGDAWgBR1Xblu\n"
+    "Us1O1lqtiK32OXC2zPsU5jAPBgNVHRMBAf8EBTADAQH/MAoGCCqGSM49BAMCA0cA\n"
+    "MEQCIAyarDUAMgzldyurYJYZHwJtiLp3bf22GnUDe6NeBQG4AiBSMB9TjISxu+F7\n"
+    "oRjTWc9VgQqNqeGune7nPxxZ6hEbRw==\n"
+    "-----END CERTIFICATE-----\n"
+)
+
+
+def _email_config(**overrides: Any) -> dict[str, Any]:
+    return {
+        "to": ["ops@example.com"],
+        "from": "noreply@example.com",
+        "smtp_host_ref": "smtp.x",
+        **overrides,
+    }
+
+
+async def _send_email(config: dict[str, Any], services: FakeServices | None = None, **ctx: Any):
+    from hegemony_notification_core_transports import email
+
+    with patch("aiosmtplib.send", new_callable=AsyncMock) as send_mock:
+        await email.send(_ctx(config, services or FakeServices(), **ctx))
+    return send_mock
+
+
+@pytest.mark.asyncio
+async def test_email_ca_bundle_adds_trust_and_keeps_verification():
+    import ssl
+
+    services = FakeServices(secrets={"{{ secret('vault://smtp/ca') }}": TEST_CA_PEM})
+    config = _email_config(smtp_ca_bundle_ref="{{ secret('vault://smtp/ca') }}")
+    send_mock = await _send_email(config, services)
+    kwargs = send_mock.call_args.kwargs
+    context = kwargs["tls_context"]
+    assert isinstance(context, ssl.SSLContext)
+    # The bundle adds a trust anchor; it never turns verification off.
+    assert context.verify_mode == ssl.CERT_REQUIRED
+    assert context.check_hostname is True
+    assert kwargs.get("validate_certs", True) is True
+    subjects = [dict(field[0] for field in ca["subject"]) for ca in context.get_ca_certs()]
+    assert {"commonName": "Hegemony unit-test CA", "organizationName": "example.com"} in subjects
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ca_bundle", [None, "", "   "])
+async def test_email_without_a_ca_bundle_uses_the_default_trust_store(ca_bundle):
+    config = _email_config()
+    if ca_bundle is not None:
+        config["smtp_ca_bundle_ref"] = ca_bundle
+    send_mock = await _send_email(config)
+    assert send_mock.call_args.kwargs["tls_context"] is None
+
+
+@pytest.mark.asyncio
+async def test_email_invalid_ca_bundle_is_refused_before_sending():
+    from hegemony_notification_core_transports import email
+
+    config = _email_config(smtp_ca_bundle_ref="-----BEGIN CERTIFICATE-----\nnot-a-cert\n")
+    with (
+        patch("aiosmtplib.send", new_callable=AsyncMock) as send_mock,
+        pytest.raises(ValueError, match="smtp_ca_bundle_ref"),
+    ):
+        await email.send(_ctx(config, FakeServices()))
+    send_mock.assert_not_awaited()
+
+
+def test_email_schema_declares_the_ca_bundle_as_a_reference():
+    from hegemony_notification_core_transports import email
+
+    schema: dict[str, Any] = email.CONFIG_SCHEMA
+    field = schema["properties"]["smtp_ca_bundle_ref"]
+    assert field["type"] == "string"
+    assert field["x_secret_ref"] is True
+    assert "smtp_ca_bundle_ref" not in email.CONFIG_SCHEMA["required"]
+
+
+@pytest.mark.asyncio
+async def test_email_is_multipart_alternative_with_an_escaped_html_part():
+    import html
+
+    body = 'Run <b>7</b> & "core-1"\n  <script>alert(1)</script>\nŽluťoučký kůň'
+    send_mock = await _send_email(_email_config(), title="T", body=body)
+    message = send_mock.call_args.args[0]
+    assert message.get_content_type() == "multipart/alternative"
+    plain, rich = message.iter_parts()
+    assert plain.get_content_type() == "text/plain"
+    assert plain.get_content() == body + "\n"
+    assert rich.get_content_type() == "text/html"
+    html_text = rich.get_content()
+    # Run data is text: no markup of its own survives into the HTML part.
+    assert "<b>" not in html_text and "<script>" not in html_text
+    assert html.escape(body) in html_text
+    assert html_text.count("<pre") == 1
+
+
 def test_email_schema_requires_sender_and_host():
     from hegemony_notification_core_transports import email
 

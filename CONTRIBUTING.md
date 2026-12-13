@@ -127,15 +127,16 @@ go to pytest, for example `-- -k starttls`.
 
 | Target | What runs | Service |
 |---|---|---|
-| `email` | the `email` transport over plain SMTP, STARTTLS with SMTP AUTH, and implicit TLS with SMTP AUTH; a wrong password, a refused clear-text send and an untrusted certificate | three [Mailpit](https://mailpit.axllent.org/) servers, read back through Mailpit's API |
+| `email` | the `email` transport over plain SMTP, STARTTLS with SMTP AUTH, and implicit TLS with SMTP AUTH; the plain-text and escaped HTML parts; a wrong password, a refused clear-text send, an untrusted certificate, and a private CA from the transport's CA setting | three [Mailpit](https://mailpit.axllent.org/) servers, read back through Mailpit's API |
 | `webhook` | the `outgoing_webhook` transport (methods, headers, bearer/basic/custom-header auth, HMAC signing, payload templates, retries on 5xx and timeouts, no retry on 4xx, TLS with a custom CA) and the Teams and Webex presets | a recording HTTP(S) receiver the tests run ([`receiver.py`](tests/integration/receiver.py)) |
 | `shoutrrr` | the `shoutrrr` transport through the real binary's `generic` service, and every Shoutrrr preset's URL through `shoutrrr verify` | the same receiver |
 | `ntfy`, `gotify`, `mattermost` | the `shoutrrr` transport through the binary's `ntfy://`, `gotify://` and `mattermost://` services: title, body, priority, tags, a refused credential | the server in Docker, read back through its API |
 
 Every run makes a throwaway CA and a certificate for `localhost` signed by it.
-The email transport has no CA setting and verifies with the default trust
-store, so its tests run with `SSL_CERT_FILE` pointing at the run's CA, as a
-deployment with a private mail server would. The shoutrrr-based targets need
+The email tests run with `SSL_CERT_FILE` pointing at the run's CA, as a
+deployment that adds a private mail server's CA to the default trust store
+would; the tests of the transport's own CA setting (`smtp_ca_bundle_ref`)
+trust public roots only. The shoutrrr-based targets need
 the `shoutrrr` CLI the worker image ships: `scripts/install_shoutrrr.py` builds
 the same pinned release with `go install` into `.bin/`, which the runner puts
 first on `PATH`; keep its version equal to the worker's.

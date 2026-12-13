@@ -39,11 +39,20 @@ secret references; the host resolves them when sending.
 | `smtp_username_ref` / `smtp_password_ref` | Optional protected references for SMTP authentication |
 | `smtp_use_tls_ref` | Optional protected reference; resolves to `true` to use implicit TLS; default `false` |
 | `smtp_use_starttls_ref` | Optional protected reference; resolves to `true` to use STARTTLS; default `true` |
+| `smtp_ca_bundle_ref` | Optional protected reference resolving to PEM-encoded CA certificates, trusted in addition to the default trust store for TLS and STARTTLS; default none |
 
 Address fields pass through host reference validation and resolution too.
-The host-supplied title becomes the subject and the body becomes plain-text
-content. Sending has a 60-second timeout. Set TLS and STARTTLS appropriately
-for the server; do not enable both simultaneously.
+The host-supplied title becomes the subject. The message is
+`multipart/alternative`: the body as plain text, and the same text,
+HTML-escaped and with its line breaks kept, as an HTML part, so markup in
+run data stays text. Sending has a 60-second timeout. Set TLS and STARTTLS
+appropriately for the server; do not enable both simultaneously.
+
+The server's certificate and host name are always verified. For a mail
+server whose certificate a private CA signed, put that CA's certificates in
+`smtp_ca_bundle_ref` rather than turning verification off (there is no
+setting that does); a value that is not PEM fails the send before
+connecting.
 
 ### Shoutrrr
 
