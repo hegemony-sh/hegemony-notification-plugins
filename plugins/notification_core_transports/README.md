@@ -51,9 +51,19 @@ for the server; do not enable both simultaneously.
 | --- | --- |
 | `url_secret` | Required protected reference resolving to a complete Shoutrrr service URL |
 
-The transport runs the installed `shoutrrr` executable with the resolved URL
-and the title/body message. The CLI timeout is 30 seconds; nonzero exit status
-or timeout fails delivery. There is no configurable timeout key.
+The transport runs the installed `shoutrrr` executable (`shoutrrr send`). The
+resolved URL holds the service's credentials, so it is passed in the
+`SHOUTRRR_URL` environment variable, never on the command line where the
+process list shows it, and the message is written to the binary's standard
+input. Services whose notification has a title field of its own (`gotify`,
+`ntfy`, `pushover`, `pushbullet`, `bark`, `join`, `smtp`, and `generic` with
+`template=json`) get the title there (`send --title`) and the body as the
+message. Every other service gets one message: the title, a blank line, then
+the body. So does a title with a line break, and a URL that sets its own
+`title` (or, for `smtp`, `subject`) query parameter keeps that title. The CLI
+timeout is 30 seconds; nonzero exit status or timeout fails delivery, and
+the error quotes Shoutrrr's output with the URL's tokens redacted. There is
+no configurable timeout key.
 
 ### Outgoing webhook
 

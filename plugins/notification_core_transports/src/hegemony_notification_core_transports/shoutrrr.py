@@ -7,6 +7,10 @@
 
 Shoutrrr supports many services (Discord, Slack, Teams, Telegram, …) via URL config. The
 URL is supplied as a secret reference and resolved by the host at send time.
+
+The URL holds the service's credentials, so it never goes on the command line, where any
+user of the host could read it from the process list: the binary reads it from the
+``SHOUTRRR_URL`` environment variable, and the message from standard input.
 """
 
 import asyncio
@@ -28,6 +32,21 @@ _REDACTED = "<redacted>"
 # even glued to text (Telegram's ``/bot<token>/``).
 _TOKEN_CHARS = "A-Za-z0-9._~%+-"
 _SHORT_SECRET_LENGTH = 6
+
+# The services whose notification has a title of its own, apart from the text: Shoutrrr
+# puts ``send --title`` into that field. Every other service gets the title on the
+# message's first line, as one text, because it either has no title (Shoutrrr would refuse
+# the unknown ``title`` param, as wecom, pagerduty and mqtt do, or drop it, as generic's
+# plain-text body does) or only prepends it to the text in its own layout (Mattermost,
+# Matrix, Zulip, Twilio), or turns the message into another format (Slack attachments,
+# Discord embeds, Telegram HTML).
+_TITLED_SERVICES = frozenset({"bark", "gotify", "join", "ntfy", "pushbullet", "pushover", "smtp"})
+# generic has a title only in its JSON template, as a key next to the message.
+_GENERIC_TITLED_TEMPLATE = "json"
+# URL query keys that already set the title; the URL's own title then wins, as before.
+_TITLE_KEYS = {"title", "subject"}
+# Lines the binary prints to stderr when it reads the message from stdin; not an error.
+_STDIN_NOTICE = re.compile(r"^(Reading from STDIN\.\.\.|Read \d+ byte\(s\))$")
 
 
 def _spellings(value: str) -> set[str]:
@@ -83,6 +102,28 @@ def _redact(text: str, url: str) -> str:
     return text
 
 
+def _sends_title_separately(url: str) -> bool:
+    """Whether the URL's service shows a title of its own that the URL does not set."""
+    try:
+        parsed = urlsplit(url)
+    except ValueError:
+        return False
+    service = parsed.scheme.lower().partition("+")[0]
+    query = {
+        key.lower(): value for key, _, value in (p.partition("=") for p in parsed.query.split("&"))
+    }
+    if service == "generic":
+        titled = query.get("template", "").lower() == _GENERIC_TITLED_TEMPLATE
+    else:
+        titled = service in _TITLED_SERVICES
+    return titled and not query.keys() & _TITLE_KEYS
+
+
+def _error_text(stderr: bytes, stdout: bytes) -> str:
+    lines = [line for line in stderr.decode().splitlines() if not _STDIN_NOTICE.match(line)]
+    return "\n".join(lines).strip() or stdout.decode().strip()
+
+
 def _get_shoutrrr_binary() -> str:
     """Find the shoutrrr binary in PATH or common container locations."""
     binary = shutil.which("shoutrrr")
@@ -116,28 +157,39 @@ async def send(ctx: NotificationSendContext) -> None:
 
     # Title/body (incl. any per-destination override) are finalized by the host before
     # dispatch; the transport just renders them.
-    message = f"{title}\n\n{body}"
-
     binary = _get_shoutrrr_binary()
-    cmd = [binary, "send", "--url", url, "--message", message]
-    logger.debug("Executing shoutrrr: %s send --url <redacted> <message>", binary)
+    # "--message -" reads the message from stdin; the URL comes from SHOUTRRR_URL.
+    cmd = [binary, "send", "--message", "-"]
+    # A title field holds one line (ntfy sends it as an HTTP header), so a title with a
+    # line break stays in the text.
+    if title and "\n" not in title and "\r" not in title and _sends_title_separately(url):
+        # "=" keeps a title that starts with "-" from being read as a flag.
+        cmd.append(f"--title={title}")
+        message = body
+    else:
+        message = f"{title}\n\n{body}"
+    logger.debug("Executing shoutrrr: %s send (URL from the environment)", binary)
     timeout = DEFAULT_SHOUTRRR_TIMEOUT_SECONDS
 
     try:
         process = await asyncio.create_subprocess_exec(
             *cmd,
+            stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            env={**os.environ, "SHOUTRRR_URL": url},
         )
         try:
-            stdout, stderr = await asyncio.wait_for(process.communicate(), timeout=timeout)
+            stdout, stderr = await asyncio.wait_for(
+                process.communicate(message.encode()), timeout=timeout
+            )
         except TimeoutError:
             process.kill()
             await process.wait()
             raise TimeoutError(f"Shoutrrr command timed out after {timeout}s") from None
 
         if process.returncode != 0:
-            error_msg = _redact(stderr.decode().strip() or stdout.decode().strip(), url)
+            error_msg = _redact(_error_text(stderr, stdout), url)
             raise RuntimeError(f"Shoutrrr failed (exit {process.returncode}): {error_msg}")
 
         logger.info("Shoutrrr notification sent successfully via %s", url_ref)

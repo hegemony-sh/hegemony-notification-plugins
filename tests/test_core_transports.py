@@ -79,22 +79,140 @@ def test_register_adds_three_native_transports():
         assert entry["config_schema"]["type"] == "object"
 
 
-@pytest.mark.asyncio
-async def test_shoutrrr_resolves_url_and_invokes_binary():
+def _shoutrrr_process(returncode: int = 0, stderr: bytes = b"") -> MagicMock:
+    proc = MagicMock()
+    proc.communicate = AsyncMock(return_value=(b"", stderr))
+    proc.returncode = returncode
+    return proc
+
+
+async def _run_shoutrrr(url: str, *, title: str = "T", body: str = "B"):
+    """Send through a mocked binary; return its argv, its environment and its stdin."""
     from hegemony_notification_core_transports import shoutrrr
 
-    services = FakeServices(secrets={"{{ secret('vault://sh') }}": "telegram://tok@telegram"})
-    proc = MagicMock()
-    proc.communicate = AsyncMock(return_value=(b"", b""))
-    proc.returncode = 0
+    services = FakeServices(secrets={"{{ secret('vault://sh') }}": url})
+    proc = _shoutrrr_process()
     with (
         patch.object(shoutrrr.shutil, "which", return_value="/usr/bin/shoutrrr"),
         patch.object(shoutrrr.asyncio, "create_subprocess_exec", return_value=proc) as exec_mock,
     ):
-        await shoutrrr.send(_ctx({"url_secret": "{{ secret('vault://sh') }}"}, services))
-    args = exec_mock.call_args.args
-    assert "telegram://tok@telegram" in args  # resolved URL passed to the binary
-    assert "send" in args
+        await shoutrrr.send(
+            _ctx({"url_secret": "{{ secret('vault://sh') }}"}, services, title=title, body=body)
+        )
+    [stdin] = proc.communicate.call_args.args
+    return list(exec_mock.call_args.args), exec_mock.call_args.kwargs["env"], stdin.decode()
+
+
+@pytest.mark.asyncio
+async def test_shoutrrr_resolves_url_and_invokes_binary():
+    args, env, stdin = await _run_shoutrrr("telegram://tok@telegram", title="T", body="B")
+    assert args[:2] == ["/usr/bin/shoutrrr", "send"]
+    # The resolved URL reaches the binary through its environment, the message on stdin.
+    assert env["SHOUTRRR_URL"] == "telegram://tok@telegram"
+    assert args[2:] == ["--message", "-"]
+    assert stdin == "T\n\nB"
+
+
+@pytest.mark.asyncio
+async def test_shoutrrr_url_is_not_on_the_command_line():
+    """Any user of the host can read a process's argv; the URL's credentials stay out of it."""
+    url = "ntfy://ops:s3cret-pass@ntfy.example.com/alerts"
+    args, env, _ = await _run_shoutrrr(url)
+    assert not any("s3cret-pass" in arg or "ntfy://" in arg for arg in args)
+    assert "--url" not in args and "-u" not in args
+    assert env["SHOUTRRR_URL"] == url
+
+
+@pytest.mark.asyncio
+async def test_shoutrrr_keeps_the_rest_of_the_environment(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("SSL_CERT_FILE", "/etc/ssl/private-ca.pem")
+    monkeypatch.setenv("SHOUTRRR_URL", "gotify://stale.example.com/AnotherTokenX")
+    _, env, _ = await _run_shoutrrr("telegram://tok@telegram")
+    assert env["SSL_CERT_FILE"] == "/etc/ssl/private-ca.pem"
+    assert env["SHOUTRRR_URL"] == "telegram://tok@telegram"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "url",
+    [
+        "gotify://gotify.example.com/AnAppTokenXXXX",
+        "ntfy://ntfy.example.com/alerts",
+        "pushover://shoutrrr:aTokenValue123@uUserKey456/",
+        "smtp://mail.example.com:587/?from=a@example.com&to=b@example.com",
+        "pushbullet://tokentokentokentoken",
+        "bark://:devicekey@bark.example.com",
+        "join://shoutrrr:apikey@join/?devices=a",
+        "generic://hooks.example.com/x?template=json",
+        "generic+https://hooks.example.com/x?Template=JSON",
+    ],
+)
+async def test_shoutrrr_sends_the_title_to_services_with_a_title_field(url):
+    args, _, stdin = await _run_shoutrrr(url, title="Run 7 failed", body="Flow deploy failed.")
+    assert args[2:] == ["--message", "-", "--title=Run 7 failed"]
+    assert stdin == "Flow deploy failed."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "url",
+    [
+        # No title field: the binary would drop the title or refuse the send.
+        "generic://hooks.example.com/x",
+        "wecom://key123",
+        "pagerduty://events.example.com/integrationkey",
+        "mqtt://broker.example.com/topic",
+        "googlechat://chat.example.com/v1/spaces/x/messages?key=k&token=t",
+        # The title is only prepended to the text, or changes the message's format.
+        "mattermost://mattermost.example.com/hooktoken",
+        "slack://hook:T0A1B2C3D-B0A1B2C3D-AbCdEfGhIjKlMnOpQrStUvWx@webhook",
+        "discord://token@123456789012345678",
+        "telegram://110201543:AAHdqTcvCH1vGWJx@telegram?chats=1",
+        # The URL sets the title itself; it wins, as it did before.
+        "gotify://gotify.example.com/AnAppTokenXXXX?title=Hegemony",
+        "ntfy://ntfy.example.com/alerts?Title=Ops",
+        "smtp://mail.example.com:587/?from=a@example.com&to=b@example.com&subject=Alert",
+        "generic://hooks.example.com/x?template=json&title=Ops",
+    ],
+)
+async def test_shoutrrr_puts_the_title_in_the_text_for_other_services(url):
+    args, _, stdin = await _run_shoutrrr(url, title="Run 7 failed", body="Flow deploy failed.")
+    assert args[2:] == ["--message", "-"]
+    assert stdin == "Run 7 failed\n\nFlow deploy failed."
+
+
+@pytest.mark.asyncio
+async def test_shoutrrr_title_with_a_line_break_stays_in_the_text():
+    args, _, stdin = await _run_shoutrrr(
+        "ntfy://ntfy.example.com/alerts", title="two\nlines", body="B"
+    )
+    assert args[2:] == ["--message", "-"]
+    assert stdin == "two\nlines\n\nB"
+
+
+@pytest.mark.asyncio
+async def test_shoutrrr_title_starting_with_a_dash_is_not_a_flag():
+    args, _, _ = await _run_shoutrrr("gotify://gotify.example.com/AnAppTokenXXXX", title="-v")
+    assert args[-1] == "--title=-v"
+
+
+@pytest.mark.asyncio
+async def test_shoutrrr_error_leaves_out_the_stdin_notices():
+    from hegemony_notification_core_transports import shoutrrr
+
+    stderr = b"Reading from STDIN...\nRead 3 byte(s)\ngeneric: got unexpected HTTP status: 500\n"
+    services = FakeServices(secrets={"u": "generic://hooks.example.com/x"})
+    with (
+        patch.object(shoutrrr.shutil, "which", return_value="/usr/bin/shoutrrr"),
+        patch.object(
+            shoutrrr.asyncio, "create_subprocess_exec", return_value=_shoutrrr_process(69, stderr)
+        ),
+        pytest.raises(RuntimeError) as info,
+    ):
+        await shoutrrr.send(_ctx({"url_secret": "u"}, services))
+    assert str(info.value) == (
+        "Shoutrrr failed (exit 69): generic: got unexpected HTTP status: 500"
+    )
 
 
 @pytest.mark.asyncio
