@@ -95,6 +95,50 @@ async def test_shoutrrr_resolves_url_and_invokes_binary():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("url", "stderr", "secrets"),
+    [
+        (
+            "generic://hooks.example.com/hooks/tok-0123456789?disabletls=yes",
+            'Post "http://hooks.example.com/hooks/tok-0123456789": connection refused',
+            ["tok-0123456789"],
+        ),
+        (
+            "telegram://110201543:AAHdqTcvCH1vGWJx@telegram?chats=1",
+            'Post "https://api.telegram.org/bot110201543:AAHdqTcvCH1vGWJx/sendMessage": EOF',
+            ["110201543", "AAHdqTcvCH1vGWJx"],
+        ),
+        (
+            "ntfy://ops:pa%24%24word-1@ntfy.example.com/alerts",
+            "auth failed for ops:pa$$word-1",
+            ["pa$$word-1", "pa%24%24word-1"],
+        ),
+        (
+            "generic://hooks.example.com/x?token=query-secret-1",
+            "GET https://hooks.example.com/x?token=query-secret-1: 500",
+            ["query-secret-1"],
+        ),
+    ],
+)
+async def test_shoutrrr_failure_does_not_reveal_url_secrets(url, stderr, secrets):
+    from hegemony_notification_core_transports import shoutrrr
+
+    services = FakeServices(secrets={"{{ secret('vault://sh') }}": url})
+    proc = MagicMock()
+    proc.communicate = AsyncMock(return_value=(b"", stderr.encode()))
+    proc.returncode = 69
+    with (
+        patch.object(shoutrrr.shutil, "which", return_value="/usr/bin/shoutrrr"),
+        patch.object(shoutrrr.asyncio, "create_subprocess_exec", return_value=proc),
+        pytest.raises(RuntimeError, match=r"Shoutrrr failed \(exit 69\)") as info,
+    ):
+        await shoutrrr.send(_ctx({"url_secret": "{{ secret('vault://sh') }}"}, services))
+    for secret in secrets:
+        assert secret not in str(info.value)
+    assert "<redacted>" in str(info.value)
+
+
+@pytest.mark.asyncio
 async def test_email_resolves_config_and_sends():
     from hegemony_notification_core_transports import email
 

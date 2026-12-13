@@ -13,12 +13,47 @@ import asyncio
 import logging
 import os
 import shutil
+from urllib.parse import parse_qsl, unquote, urlsplit
 
 from hegemony_notification_sdk import NotificationSendContext
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_SHOUTRRR_TIMEOUT_SECONDS = 30
+# Path segments and query values shorter than this are left in error messages:
+# they are words such as "hooks" or "yes", not credentials.
+_MIN_REDACTED_LENGTH = 6
+_REDACTED = "<redacted>"
+
+
+def _url_secrets(url: str) -> list[str]:
+    """The parts of a Shoutrrr URL that can hold a credential, longest first.
+
+    Shoutrrr's errors quote the request it made, and services put the URL's
+    tokens into that request's URL (a webhook path, ``/bot<token>/``, a query).
+    """
+    fragments = {url}
+    try:
+        parsed = urlsplit(url)
+        fragments.update(
+            part for part in (parsed.username, parsed.password) if part and len(part) >= 3
+        )
+        fragments.update(
+            segment for segment in parsed.path.split("/") if len(segment) >= _MIN_REDACTED_LENGTH
+        )
+        fragments.update(
+            value for _, value in parse_qsl(parsed.query) if len(value) >= _MIN_REDACTED_LENGTH
+        )
+    except ValueError:
+        pass
+    fragments |= {unquote(fragment) for fragment in fragments}
+    return sorted((f for f in fragments if f), key=len, reverse=True)
+
+
+def _redact(text: str, url: str) -> str:
+    for fragment in _url_secrets(url):
+        text = text.replace(fragment, _REDACTED)
+    return text
 
 
 def _get_shoutrrr_binary() -> str:
@@ -75,7 +110,7 @@ async def send(ctx: NotificationSendContext) -> None:
             raise TimeoutError(f"Shoutrrr command timed out after {timeout}s") from None
 
         if process.returncode != 0:
-            error_msg = stderr.decode().strip() or stdout.decode().strip()
+            error_msg = _redact(stderr.decode().strip() or stdout.decode().strip(), url)
             raise RuntimeError(f"Shoutrrr failed (exit {process.returncode}): {error_msg}")
 
         logger.info("Shoutrrr notification sent successfully via %s", url_ref)
