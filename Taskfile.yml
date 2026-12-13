@@ -74,36 +74,36 @@ tasks:
   test:integration:email:
     desc: "Run the email transport against Mailpit (plain SMTP, STARTTLS, implicit TLS, SMTP AUTH). Usage: task test:integration:email IMAGE=axllent/mailpit:v1.35.0"
     cmds:
-      - uv run python scripts/run_integration.py email {{if .IMAGE}}--image {{.IMAGE}}{{end}}
+      - uv run python scripts/run_integration.py email {{if .IMAGE}}--image {{.IMAGE}}{{end}}{{if .CLI_ARGS}} -- {{.CLI_ARGS}}{{end}}
 
   test:integration:webhook:
     desc: Run the outgoing_webhook transport and the webhook presets against a local HTTP(S) receiver
     cmds:
-      - uv run python scripts/run_integration.py webhook
+      - uv run python scripts/run_integration.py webhook{{if .CLI_ARGS}} -- {{.CLI_ARGS}}{{end}}
 
   test:integration:shoutrrr:
     desc: Run the shoutrrr transport (generic webhook) and the Shoutrrr presets with the real binary
     deps: [shoutrrr:install]
     cmds:
-      - uv run python scripts/run_integration.py shoutrrr
+      - uv run python scripts/run_integration.py shoutrrr{{if .CLI_ARGS}} -- {{.CLI_ARGS}}{{end}}
 
   test:integration:ntfy:
     desc: "Run the shoutrrr transport against ntfy. Usage: task test:integration:ntfy IMAGE=binwiederhier/ntfy:v2.38.4"
     deps: [shoutrrr:install]
     cmds:
-      - uv run python scripts/run_integration.py ntfy {{if .IMAGE}}--image {{.IMAGE}}{{end}}
+      - uv run python scripts/run_integration.py ntfy {{if .IMAGE}}--image {{.IMAGE}}{{end}}{{if .CLI_ARGS}} -- {{.CLI_ARGS}}{{end}}
 
   test:integration:gotify:
     desc: "Run the shoutrrr transport against Gotify. Usage: task test:integration:gotify IMAGE=gotify/server:3.2.0"
     deps: [shoutrrr:install]
     cmds:
-      - uv run python scripts/run_integration.py gotify {{if .IMAGE}}--image {{.IMAGE}}{{end}}
+      - uv run python scripts/run_integration.py gotify {{if .IMAGE}}--image {{.IMAGE}}{{end}}{{if .CLI_ARGS}} -- {{.CLI_ARGS}}{{end}}
 
   test:integration:mattermost:
     desc: "Run the shoutrrr transport against Mattermost. Usage: task test:integration:mattermost IMAGE=mattermost/mattermost-preview:12.2.0"
     deps: [shoutrrr:install]
     cmds:
-      - uv run python scripts/run_integration.py mattermost {{if .IMAGE}}--image {{.IMAGE}}{{end}}
+      - uv run python scripts/run_integration.py mattermost {{if .IMAGE}}--image {{.IMAGE}}{{end}}{{if .CLI_ARGS}} -- {{.CLI_ARGS}}{{end}}
 
   test:integration:scope:
     desc: "List the integration targets the changes since a base would run. Usage: task test:integration:scope BASE=origin/main"
