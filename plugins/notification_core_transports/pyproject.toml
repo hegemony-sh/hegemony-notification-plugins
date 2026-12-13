@@ -5,7 +5,7 @@
 
 [project]
 name = "hegemony-notification-core-transports"
-version = "0.3.6"
+version = "0.4.0"
 description = "Core notification transports (email, shoutrrr, outgoing_webhook) for Hegemony"
 readme = "README.md"
 license = "AGPL-3.0-or-later"

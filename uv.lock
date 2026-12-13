@@ -248,7 +248,7 @@ wheels = [
 
 [[package]]
 name = "hegemony-notification-core-transports"
-version = "0.3.6"
+version = "0.4.0"
 source = { editable = "plugins/notification_core_transports" }
 dependencies = [
     { name = "aiosmtplib" },

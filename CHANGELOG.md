@@ -1,3 +1,26 @@
+## [0.4.0](https://github.com/hegemony-sh/hegemony-notification-plugins/compare/v0.3.6...v0.4.0) (2026-12-13)
+
+### Features
+
+* **core-transports:** add an email CA setting and an HTML alternative part ([49f3819](https://github.com/hegemony-sh/hegemony-notification-plugins/commit/49f38195902546b90e132550042a2b099809be28))
+
+### Bug Fixes
+
+* **core-transports:** keep the title in the text when generic keys collide ([d08958f](https://github.com/hegemony-sh/hegemony-notification-plugins/commit/d08958fc4f7330e7473196cdd0a5544fd839c7db))
+* **core-transports:** read Shoutrrr URL keys as Shoutrrr does, keep a bodiless title ([39cc3b3](https://github.com/hegemony-sh/hegemony-notification-plugins/commit/39cc3b3b8e9633ea6aa49032104760577c8c8204))
+* **core-transports:** retry webhook 429s and never follow redirects ([7de8d83](https://github.com/hegemony-sh/hegemony-notification-plugins/commit/7de8d834b4e9c1a2c91d470951242bb8826d83f7))
+* **core-transports:** send Shoutrrr titles separately, URL via environment ([4075620](https://github.com/hegemony-sh/hegemony-notification-plugins/commit/4075620d81accbbb755bcb05ebb0416eb12616b4))
+
+
+### Package versions at this tag
+
+| Package | Version | Published by this release |
+| --- | --- | --- |
+| `hegemony-notification-sdk` | 0.3.5 |  |
+| `hegemony-notification-core-transports` | 0.4.0 | yes |
+| `hegemony-notification-shoutrrr-presets` | 0.3.5 |  |
+| `hegemony-notification-webhook-presets` | 0.3.5 |  |
+
 ## [0.3.6](https://github.com/hegemony-sh/hegemony-notification-plugins/compare/v0.3.5...v0.3.6) (2026-12-13)
 
 ### Bug Fixes
