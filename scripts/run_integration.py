@@ -20,10 +20,10 @@ this script, so a run on a laptop is the run CI does.
 Every run makes a throwaway certificate authority and a server certificate for
 ``localhost`` and ``127.0.0.1`` signed by it. Containers that serve TLS get the
 certificate mounted at ``/tls``; the tests get the paths in ``HEGEMONY_IT_TLS_CA``,
-``HEGEMONY_IT_TLS_CERT`` and ``HEGEMONY_IT_TLS_KEY``. The email transport has no
-CA setting of its own and verifies with the default trust store, so the tests run
-with ``SSL_CERT_FILE`` pointing at the run's CA, as a deployment with a private
-mail server would.
+``HEGEMONY_IT_TLS_CERT`` and ``HEGEMONY_IT_TLS_KEY``. The tests also run with
+``SSL_CERT_FILE`` pointing at the run's CA, as a deployment that adds a private
+mail server's CA to the default trust store would; the email tests that set the
+transport's own CA setting (``smtp_ca_bundle_ref``) trust public roots only.
 
 Email runs three Mailpit servers: one in plain SMTP without authentication, one
 that requires STARTTLS and SMTP AUTH, and one that speaks implicit TLS and

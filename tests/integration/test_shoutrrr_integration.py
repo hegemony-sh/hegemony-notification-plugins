@@ -85,8 +85,8 @@ class GenericEndpoint:
         return None
 
     def expected(self, title: str, body: str) -> Received:
-        # The transport has no title field for Shoutrrr: it sends one message,
-        # the title, a blank line, then the body.
+        # The generic service's plain-text body has no title field: the transport
+        # sends one message, the title, a blank line, then the body.
         return Received(title=None, text=f"{title}\n\n{body}")
 
     async def received(self, marker: str) -> list[Received]:
@@ -126,7 +126,8 @@ async def test_json_template_escapes_the_message(host: PluginHost, receiver: Rec
     )
     [request] = route.requests
     assert request.header("Content-Type") == "application/json"
-    assert json.loads(request.body) == {"message": 'a "b"\n\nc\nd'}
+    # The JSON template has a title key: the title goes there, not into the message.
+    assert json.loads(request.body) == {"message": "c\nd", "title": 'a "b"'}
 
 
 async def test_failed_delivery_raises_with_shoutrrr_reason(host: PluginHost, receiver: Receiver):

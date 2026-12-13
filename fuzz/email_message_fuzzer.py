@@ -11,12 +11,14 @@ The subject and body come from run data. The input is three option bytes (each r
 UTF-8 subject, a NUL, and the body (invalid bytes become lone surrogates). The message
 is flattened with aiosmtplib's own helpers, as its ``send`` would, but nothing is sent.
 Oracles: no header can be injected (the parsed message has exactly the expected headers,
-envelope sender and recipients); subject and body round-trip; refusals are ``ValueError``
+envelope sender and recipients); subject and body round-trip, the body in the plain-text
+part and, escaped, in the HTML part; refusals are ``ValueError``
 and only for text that cannot be a single header line or encoded at all; the SMTP
 password never appears in log records.
 """
 
 import asyncio
+import html
 import logging
 import re
 import sys
@@ -38,8 +40,9 @@ with atheris.instrument_imports(
 
 SENDER = "noreply@example.com"
 PASSWORD = "synthetic-smtp-secret"
+# The top-level headers of the multipart/alternative message; each part carries its own
+# Content-Type and Content-Transfer-Encoding.
 EXPECTED_HEADERS = [
-    "Content-Transfer-Encoding",
     "Content-Type",
     "Date",
     "From",
@@ -142,7 +145,9 @@ def test_one_input(data: bytes) -> None:
     assert [a.addr_spec for a in parsed["To"].addresses] == to_addrs
     if cc_addrs:
         assert [a.addr_spec for a in parsed["Cc"].addresses] == cc_addrs
-    assert parsed.get_content_type() == "text/plain" and not parsed.is_multipart()
+    assert parsed.get_content_type() == "multipart/alternative", raw[:400]
+    plain, rich = parsed.iter_parts()
+    assert plain.get_content_type() == "text/plain" and rich.get_content_type() == "text/html"
     if "=?" not in title and not SURROGATE.search(title):
         # Text that looks like an RFC 2047 encoded word is decoded by any reader, and
         # undecodable input bytes travel as unknown-8bit. Folding may change whitespace
@@ -151,7 +156,15 @@ def test_one_input(data: bytes) -> None:
         assert "".join(subject.split()) == "".join(title.split()), (title, subject, raw[:400])
     lines = body.encode().splitlines()
     expected_body = b"\n".join(lines).decode() + "\n"
-    assert parsed.get_content().replace("\r\n", "\n") == expected_body, raw[-400:]
+    assert plain.get_content().replace("\r\n", "\n") == expected_body, raw[-400:]
+    # The HTML part is the same text, escaped: no markup from run data, and unescaping its
+    # <pre> gives the body back.
+    rendered = rich.get_content().replace("\r\n", "\n")
+    pre = re.fullmatch(r"(?s).*?<pre[^>]*>(.*)</pre>\n</body></html>\n", rendered)
+    assert pre is not None, rendered[:400]
+    assert "<" not in pre[1] and ">" not in pre[1], pre[1][:400]
+    unescaped = html.unescape(pre[1])
+    assert unescaped.splitlines() == body.splitlines(), (unescaped[:400], body[:400])
 
 
 if __name__ == "__main__":

@@ -258,6 +258,20 @@ async def test_text_payload_template_is_sent_verbatim(host: PluginHost, http_rec
     assert request.body.decode() == 'title=a "b"\nbody=c\nd'
 
 
+async def test_placeholder_in_the_title_is_not_expanded(host: PluginHost, http_receiver: Receiver):
+    """The host splices title and body in one pass: a title's own "{{ body }}" stays text."""
+    path, route = http_receiver.route()
+    config = _base(
+        http_receiver,
+        path,
+        payload_template="title={{ title }}\nbody={{ body }}",
+        headers={"Content-Type": "text/plain; charset=utf-8"},
+    )
+    await host.send("outgoing_webhook", config, title="Got {{ body }}", body="{{ title }}")
+    [request] = route.requests
+    assert request.body.decode() == "title=Got {{ body }}\nbody={{ title }}"
+
+
 async def test_server_errors_are_retried_with_backoff(host: PluginHost, http_receiver: Receiver):
     path, route = http_receiver.route(statuses=[503, 502])
     config = _base(http_receiver, path, retry_count=3, retry_backoff_seconds=0.2)
@@ -290,6 +304,47 @@ async def test_client_errors_are_not_retried(
     with pytest.raises(RuntimeError, match=rf"after 1 attempt\(s\).*HTTP {status}"):
         await host.send("outgoing_webhook", config, title="T", body="B")
     assert len(route.requests) == 1
+
+
+async def test_rate_limit_is_retried_after_retry_after(host: PluginHost, http_receiver: Receiver):
+    path, route = http_receiver.route(statuses=[429], headers={"Retry-After": "1"})
+    config = _base(http_receiver, path, retry_count=2, retry_backoff_seconds=0.05)
+    await host.send("outgoing_webhook", config, title="T", body="B")
+    assert [r.status for r in route.requests] == [429, 200]
+    first, second = (r.at for r in route.requests)
+    # The server's Retry-After (1 s), not the 0.05 s backoff.
+    assert second - first >= 1.0
+
+
+async def test_persistent_rate_limit_fails_after_every_attempt(
+    host: PluginHost, http_receiver: Receiver
+):
+    path, route = http_receiver.route(final=429)
+    config = _base(http_receiver, path, retry_count=2)
+    with pytest.raises(RuntimeError, match=r"after 3 attempt\(s\).*HTTP 429: scripted answer"):
+        await host.send("outgoing_webhook", config, title="T", body="B")
+    assert [r.status for r in route.requests] == [429, 429, 429]
+
+
+@pytest.mark.parametrize("status", [301, 302, 307, 308])
+async def test_redirect_is_not_followed(host: PluginHost, http_receiver: Receiver, status: int):
+    """A redirect would carry the payload and the token elsewhere: it fails, unretried."""
+    with running_receiver() as elsewhere:
+        target_path, target = elsewhere.route()
+        path, route = http_receiver.route(
+            final=status, headers={"Location": elsewhere.url(target_path)}
+        )
+        config = {
+            **_base(http_receiver, path, retry_count=3),
+            "auth_type": "bearer",
+            "auth_token_ref": TOKEN,
+        }
+        with pytest.raises(
+            RuntimeError, match=rf"after 1 attempt\(s\).*HTTP {status}: redirect not followed"
+        ):
+            await host.send("outgoing_webhook", config, title="T", body="B")
+    assert [r.status for r in route.requests] == [status]
+    assert target.requests == []
 
 
 async def test_timeout_is_retried(host: PluginHost, http_receiver: Receiver):

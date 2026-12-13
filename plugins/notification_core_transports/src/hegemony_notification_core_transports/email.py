@@ -9,9 +9,16 @@ Every SMTP setting comes from the destination config (``smtp_*_ref``, ``from``).
 port, TLS or STARTTLS field takes a fixed default (587, off, on); the sender and host have
 none and must be set. Secret references (``{{ secret() }}``) are resolved by the injected
 services, never by this plugin directly.
+
+The server's certificate is always verified, against the default trust store plus the CA
+certificates in ``smtp_ca_bundle_ref`` when it is set. The message is
+``multipart/alternative``: the body as plain text, and the same text, HTML-escaped, as an
+HTML part.
 """
 
+import html
 import logging
+import ssl
 from datetime import UTC, datetime
 from email.message import EmailMessage
 from email.utils import format_datetime, make_msgid, parseaddr
@@ -84,6 +91,9 @@ async def _get_smtp_config(
         field_name="smtp_use_starttls_ref",
         default=DEFAULT_SMTP_USE_STARTTLS,
     )
+    ca_bundle = await _resolve_config_value(
+        services, config.get("smtp_ca_bundle_ref"), field_name="smtp_ca_bundle_ref"
+    )
     return {
         "host": host,
         "port": int(port_value) if port_value is not None else 587,
@@ -95,7 +105,37 @@ async def _get_smtp_config(
         ),
         "use_tls": str(use_tls_value).lower() == "true",
         "start_tls": str(start_tls_value).lower() == "true",
+        "tls_context": _build_tls_context(ca_bundle),
     }
+
+
+def _build_tls_context(ca_bundle: str | None) -> ssl.SSLContext | None:
+    """A verifying context that also trusts ``ca_bundle``'s CAs; ``None`` for the default.
+
+    The default context checks the certificate chain and the host name; the bundle only
+    adds trust anchors, so a private mail server's CA works without turning either off.
+    """
+    if ca_bundle is None or not ca_bundle.strip():
+        return None
+    context = ssl.create_default_context()
+    try:
+        context.load_verify_locations(cadata=ca_bundle)
+    except (ssl.SSLError, ValueError) as err:
+        raise ValueError(
+            "'smtp_ca_bundle_ref' must resolve to PEM-encoded CA certificates"
+        ) from err
+    return context
+
+
+def _html_alternative(body: str) -> str:
+    """The body as an HTML document: escaped, its line breaks and spacing kept."""
+    return (
+        "<!DOCTYPE html>\n"
+        '<html><head><meta charset="utf-8"></head><body>\n'
+        '<pre style="white-space: pre-wrap; font-family: inherit; margin: 0">'
+        f"{html.escape(body)}</pre>\n"
+        "</body></html>\n"
+    )
 
 
 async def send(ctx: NotificationSendContext) -> None:
@@ -141,6 +181,9 @@ async def send(ctx: NotificationSendContext) -> None:
     sender_domain = parseaddr(from_addr)[1].rpartition("@")[2]
     msg["Message-ID"] = make_msgid(domain=sender_domain or "localhost")
     msg.set_content(body)
+    # Clients that render HTML show the same text; the body is escaped, so markup in run
+    # data stays text and cannot inject links or styles.
+    msg.add_alternative(_html_alternative(body), subtype="html")
 
     all_recipients = to_addrs + cc_addrs
     logger.debug(
@@ -157,6 +200,7 @@ async def send(ctx: NotificationSendContext) -> None:
         password=smtp_config["password"],
         use_tls=smtp_config["use_tls"],
         start_tls=smtp_config["start_tls"],
+        tls_context=smtp_config["tls_context"],
         timeout=60,
     )
     logger.info("Email sent successfully to %d recipient(s)", len(all_recipients))
@@ -173,5 +217,10 @@ CONFIG_SCHEMA = {
         "smtp_port_ref": {"type": "string", "x_secret_ref": True, "title": "SMTP port"},
         "smtp_username_ref": {"type": "string", "x_secret_ref": True, "title": "SMTP username"},
         "smtp_password_ref": {"type": "string", "x_secret_ref": True, "title": "SMTP password"},
+        "smtp_ca_bundle_ref": {
+            "type": "string",
+            "x_secret_ref": True,
+            "title": "SMTP CA certificates (PEM, optional)",
+        },
     },
 }

@@ -14,8 +14,9 @@ body, auth field, title, body. Oracles: every request carries exactly the config
 authorization and never URL userinfo; the payload decodes back to the title and body;
 the signature covers the bytes on the wire; invalid auth or signing settings are refused
 before any request, and a plainly valid send is never refused; each retry follows its
-backoff sleep; failures are ``ValueError`` (nothing sent) or ``RuntimeError`` naming the
-HTTP outcome; and no secret, Basic credential, URL path or query ever appears in log
+backoff sleep, and only 5xx, 429 and transport errors are retried (a redirect is never
+followed nor retried); failures are ``ValueError`` (nothing sent) or ``RuntimeError``
+naming the HTTP outcome; and no secret, Basic credential, URL path or query ever appears in log
 records or error messages.
 """
 
@@ -126,6 +127,8 @@ def _expected_reason(outcome) -> str:
     if outcome == "timeout":
         return "request timeout"
     status, content = outcome
+    if 300 <= status < 400:
+        return f"HTTP {status}: redirect not followed"
     try:
         payload = json.loads(content)
     except (ValueError, RecursionError):
@@ -240,6 +243,8 @@ def test_one_input(data: bytes) -> None:
             verify = kwargs.pop("verify", None)
             if verify is not True:
                 raise AssertionError("TLS verification was disabled")
+            if kwargs.get("follow_redirects") is not False:
+                raise AssertionError("redirects are followed")
             super().__init__(transport=httpx.MockTransport(respond), **kwargs)
 
         async def request(self, *args, **kwargs):
@@ -324,9 +329,10 @@ def test_one_input(data: bytes) -> None:
             signature = hmac.new(b"synthetic-signing-secret", message, hashlib.sha256)
             assert request.headers["X-Synthetic-Signature"] == "sha256=" + signature.hexdigest()
 
-    # Retry policy: a 2xx or 4xx ends delivery, anything else is retried with backoff.
+    # Retry policy: a 2xx, 3xx or 4xx other than 429 ends delivery; anything else is
+    # retried with backoff (the scripted 429 has no Retry-After, so the backoff applies).
     def final(call: object) -> bool:
-        return isinstance(call, tuple) and (200 <= call[0] < 300 or 400 <= call[0] < 500)
+        return isinstance(call, tuple) and 200 <= call[0] < 500 and call[0] != 429
 
     assert calls and len(calls) <= retry_count + 1, calls
     assert not any(final(call) for call in calls[:-1]), calls

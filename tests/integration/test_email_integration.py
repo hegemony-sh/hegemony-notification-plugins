@@ -16,6 +16,7 @@ variables below; without them the module is skipped.
 - ``HEGEMONY_IT_TLS_SMTP`` / ``_API``: implicit TLS (SMTPS), requires SMTP AUTH
 - ``HEGEMONY_IT_SMTP_USER`` / ``HEGEMONY_IT_SMTP_PASSWORD``: the AUTH account
 - ``SSL_CERT_FILE``: the run's CA, which signed the servers' certificate
+- ``HEGEMONY_IT_TLS_CA``: the same CA's file, for the transport's CA setting
 """
 
 from __future__ import annotations
@@ -41,6 +42,7 @@ from tests.integration.contract import (
 )
 
 SMTP_USER = os.environ.get("HEGEMONY_IT_SMTP_USER", "")
+TLS_CA = os.environ.get("HEGEMONY_IT_TLS_CA", "")
 SMTP_PASSWORD = os.environ.get("HEGEMONY_IT_SMTP_PASSWORD", "")
 
 pytestmark = [
@@ -177,9 +179,11 @@ async def test_recipients_sender_and_headers(host: PluginHost, role: str, mode: 
     assert headers["Cc"] == [", ".join(CC)]
     assert "Bcc" not in headers
     assert not raw["Bcc"], "the envelope named recipients the headers do not"
-    # A plain-text message, UTF-8, with no HTML alternative.
-    assert raw["HTML"] == ""
-    assert headers["Content-Type"] == ['text/plain; charset="utf-8"']
+    # Plain text with the same text, escaped, as an HTML alternative.
+    [content_type] = headers["Content-Type"]
+    assert content_type.startswith("multipart/alternative;"), content_type
+    assert raw["Text"].replace("\r\n", "\n") == marker + "\n"
+    assert f">{marker}</pre>" in raw["HTML"], raw["HTML"]
     assert headers["Mime-Version"] == ["1.0"]
     # RFC 5322 requires Date, and mail filters penalize a message without a
     # Message-ID. Mailpit makes one up when it is missing, so the domain shows
@@ -240,6 +244,34 @@ async def test_missing_credentials_are_refused(host: PluginHost):
             "email", mailpit.config(), title=marker, body=marker, secrets=mailpit.secrets
         )
     await assert_never_arrives(mailpit, marker)
+
+
+async def test_html_part_escapes_the_body(host: PluginHost):
+    mailpit = Mailpit("PLAIN", mode="plain", auth=False)
+    marker = new_marker()
+    body = f'{marker}\n<a href="https://example.com/x">link</a> & <b>bold</b>'
+    await host.send(
+        "email", mailpit.config(), title=f"Html {marker}", body=body, secrets=mailpit.secrets
+    )
+    [message] = await wait_for(mailpit, marker)
+    assert message.text == body + "\n"
+    rendered = message.raw["HTML"]
+    assert "<a href" not in rendered and "<b>" not in rendered
+    assert "&lt;a href=&quot;https://example.com/x&quot;&gt;link&lt;/a&gt; &amp;" in rendered
+
+
+@pytest.mark.parametrize(("role", "mode"), [("STARTTLS", "starttls"), ("TLS", "tls")])
+async def test_ca_setting_trusts_a_private_ca(
+    host: PluginHost, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, role: str, mode: str
+):
+    """``smtp_ca_bundle_ref`` verifies a server the default trust store does not know."""
+    mailpit = Mailpit(role, mode=mode, auth=True)
+    marker = new_marker()
+    _trust_public_roots_only(monkeypatch, tmp_path)
+    secrets = {**mailpit.secrets, "smtp_ca": Path(TLS_CA).read_text()}
+    config = mailpit.config(smtp_ca_bundle_ref="{{ secret('smtp_ca') }}")
+    await host.send("email", config, title=f"CA {marker}", body=marker, secrets=secrets)
+    await wait_for(mailpit, marker)
 
 
 async def test_untrusted_certificate_is_refused(
