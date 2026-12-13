@@ -115,7 +115,11 @@ def _sends_title_separately(url: str) -> bool:
         key, _, value = pair.partition("=")
         query.setdefault(unquote_plus(key).lower(), unquote_plus(value))
     if service == "generic":
-        titled = query.get("template", "").lower() == _GENERIC_TITLED_TEMPLATE
+        # The JSON payload puts the title and the body under their own keys; when the
+        # URL names one key for both, the body overwrites the title.
+        titled = query.get("template", "").lower() == _GENERIC_TITLED_TEMPLATE and query.get(
+            "titlekey", "title"
+        ) != query.get("messagekey", "message")
     else:
         titled = service in _TITLED_SERVICES
     return titled and not query.keys() & _TITLE_KEYS

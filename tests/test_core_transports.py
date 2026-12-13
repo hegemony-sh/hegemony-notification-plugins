@@ -147,6 +147,7 @@ async def test_shoutrrr_keeps_the_rest_of_the_environment(monkeypatch: pytest.Mo
         "join://shoutrrr:apikey@join/?devices=a",
         "generic://hooks.example.com/x?template=json",
         "generic+https://hooks.example.com/x?Template=JSON",
+        "generic://hooks.example.com/x?template=json&titlekey=subject&messagekey=text",
     ],
 )
 async def test_shoutrrr_sends_the_title_to_services_with_a_title_field(url):
@@ -180,6 +181,10 @@ async def test_shoutrrr_sends_the_title_to_services_with_a_title_field(url):
         "generic://hooks.example.com/x?template=json&%73ubject=Ops",
         # Shoutrrr reads a key's first value.
         "generic://hooks.example.com/x?template=plain&template=json",
+        # The JSON payload would hold the title and the body under one key.
+        "generic://hooks.example.com/x?template=json&titlekey=message",
+        "generic://hooks.example.com/x?template=json&messagekey=title",
+        "generic://hooks.example.com/x?template=json&titlekey=text&messagekey=text",
     ],
 )
 async def test_shoutrrr_puts_the_title_in_the_text_for_other_services(url):
