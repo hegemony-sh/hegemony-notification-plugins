@@ -8,6 +8,11 @@
 Supports configurable auth (bearer/basic/custom header), TLS verification with an optional
 custom CA, HMAC request signing, a custom payload template, and retries. Secret resolution
 and template rendering are provided by the injected services.
+
+Server errors (5xx), timeouts, network errors and HTTP 429 are retried; a 429's
+``Retry-After`` sets the wait when it is longer than the backoff. Redirects are never
+followed: the request carries the payload and the credentials, and a redirect could send
+them to another host, so a 3xx fails the delivery without a retry, like a 4xx.
 """
 
 import asyncio
@@ -19,6 +24,8 @@ import logging
 import re
 import ssl
 import time
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from typing import Any
 from urllib.parse import urlparse
 
@@ -32,6 +39,10 @@ DEFAULT_TIMEOUT_SECONDS = 30
 DEFAULT_RETRY_COUNT = 3
 DEFAULT_RETRY_BACKOFF_SECONDS = 2
 HTTP_HEADER_TOKEN_PATTERN = re.compile(r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$")
+HTTP_TOO_MANY_REQUESTS = 429
+# The longest Retry-After a 429 is waited out for. A server that asks for longer fails
+# the delivery at once: a notification that late is stale, and the worker's slot is busy.
+MAX_RETRY_AFTER_SECONDS = 60.0
 
 
 def _looks_like_json_payload_template(template: str) -> bool:
@@ -223,9 +234,28 @@ async def _apply_signing_policy(
     headers[sig_header] = f"{prefix}{sig}"
 
 
+def _retry_after_seconds(response: httpx.Response) -> float | None:
+    """The wait a ``Retry-After`` header asks for (delay seconds or an HTTP date)."""
+    value = response.headers.get("Retry-After", "").strip()
+    if not value:
+        return None
+    if value.isdigit():
+        return float(value)
+    try:
+        when = parsedate_to_datetime(value)
+    except (TypeError, ValueError, IndexError):
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=UTC)
+    return max(0.0, (when - datetime.now(UTC)).total_seconds())
+
+
 def _summarize_http_error(exc: Exception) -> str:
     if isinstance(exc, httpx.HTTPStatusError):
         status = exc.response.status_code if exc.response is not None else "unknown"
+        if isinstance(status, int) and 300 <= status < 400:
+            # The target is not named: a Location can carry tokens of its own.
+            return f"HTTP {status}: redirect not followed"
         detail: str | None = None
         if exc.response is not None:
             try:
@@ -308,7 +338,11 @@ async def send(ctx: NotificationSendContext) -> None:
     max_attempts = retry_count + 1
     attempts_made = 0
 
-    async with httpx.AsyncClient(timeout=httpx.Timeout(timeout), verify=ssl_ctx) as client:
+    # Never follow a redirect: it would resend the body and the auth and signature headers
+    # to wherever the Location points. httpx's default is the same; it is pinned here.
+    async with httpx.AsyncClient(
+        timeout=httpx.Timeout(timeout), verify=ssl_ctx, follow_redirects=False
+    ) as client:
         for attempt in range(max_attempts):
             attempts_made = attempt + 1
             try:
@@ -329,7 +363,26 @@ async def send(ctx: NotificationSendContext) -> None:
             except httpx.HTTPStatusError as exc:
                 last_error = exc
                 status_code = exc.response.status_code if exc.response is not None else 0
-                if 400 <= status_code < 500:
+                if 300 <= status_code < 400:
+                    logger.error(
+                        "Outgoing webhook got HTTP %d (redirect) from %s; not following it",
+                        status_code,
+                        destination_label,
+                    )
+                    break
+                retry_after = None
+                if status_code == HTTP_TOO_MANY_REQUESTS:
+                    retry_after = _retry_after_seconds(exc.response)
+                    if retry_after is not None and retry_after > MAX_RETRY_AFTER_SECONDS:
+                        logger.error(
+                            "Outgoing webhook got HTTP 429 from %s asking to wait %.0fs, "
+                            "over the %.0fs limit; not retrying",
+                            destination_label,
+                            retry_after,
+                            MAX_RETRY_AFTER_SECONDS,
+                        )
+                        break
+                elif 400 <= status_code < 500:
                     logger.error(
                         "Outgoing webhook got HTTP %d from %s; not retrying client error",
                         status_code,
@@ -337,7 +390,7 @@ async def send(ctx: NotificationSendContext) -> None:
                     )
                     break
                 if attempt < retry_count:
-                    wait_time = retry_backoff * (2**attempt)
+                    wait_time = max(retry_backoff * (2**attempt), retry_after or 0.0)
                     logger.warning(
                         "Outgoing webhook attempt %d/%d failed (url=%s, status=%d). Retrying in %.1fs...",
                         attempt + 1,

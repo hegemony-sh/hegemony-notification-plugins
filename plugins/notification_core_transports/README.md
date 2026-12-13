@@ -39,11 +39,20 @@ secret references; the host resolves them when sending.
 | `smtp_username_ref` / `smtp_password_ref` | Optional protected references for SMTP authentication |
 | `smtp_use_tls_ref` | Optional protected reference; resolves to `true` to use implicit TLS; default `false` |
 | `smtp_use_starttls_ref` | Optional protected reference; resolves to `true` to use STARTTLS; default `true` |
+| `smtp_ca_bundle_ref` | Optional protected reference resolving to PEM-encoded CA certificates, trusted in addition to the default trust store for TLS and STARTTLS; default none |
 
 Address fields pass through host reference validation and resolution too.
-The host-supplied title becomes the subject and the body becomes plain-text
-content. Sending has a 60-second timeout. Set TLS and STARTTLS appropriately
-for the server; do not enable both simultaneously.
+The host-supplied title becomes the subject. The message is
+`multipart/alternative`: the body as plain text, and the same text,
+HTML-escaped and with its line breaks kept, as an HTML part, so markup in
+run data stays text. Sending has a 60-second timeout. Set TLS and STARTTLS
+appropriately for the server; do not enable both simultaneously.
+
+The server's certificate and host name are always verified. For a mail
+server whose certificate a private CA signed, put that CA's certificates in
+`smtp_ca_bundle_ref` rather than turning verification off (there is no
+setting that does); a value that is not PEM fails the send before
+connecting.
 
 ### Shoutrrr
 
@@ -51,9 +60,19 @@ for the server; do not enable both simultaneously.
 | --- | --- |
 | `url_secret` | Required protected reference resolving to a complete Shoutrrr service URL |
 
-The transport runs the installed `shoutrrr` executable with the resolved URL
-and the title/body message. The CLI timeout is 30 seconds; nonzero exit status
-or timeout fails delivery. There is no configurable timeout key.
+The transport runs the installed `shoutrrr` executable (`shoutrrr send`). The
+resolved URL holds the service's credentials, so it is passed in the
+`SHOUTRRR_URL` environment variable, never on the command line where the
+process list shows it, and the message is written to the binary's standard
+input. Services whose notification has a title field of its own (`gotify`,
+`ntfy`, `pushover`, `pushbullet`, `bark`, `join`, `smtp`, and `generic` with
+`template=json`) get the title there (`send --title`) and the body as the
+message. Every other service gets one message: the title, a blank line, then
+the body. So does a title with a line break, and a URL that sets its own
+`title` (or, for `smtp`, `subject`) query parameter keeps that title. The CLI
+timeout is 30 seconds; nonzero exit status or timeout fails delivery, and
+the error quotes Shoutrrr's output with the URL's tokens redacted. There is
+no configurable timeout key.
 
 ### Outgoing webhook
 
@@ -75,9 +94,18 @@ or timeout fails delivery. There is no configurable timeout key.
 | `signing` | Optional signing-policy object, described below; omitted means no signing |
 
 Authentication headers override matching entries from `headers`. A signing
-policy then adds its headers. Successful HTTP responses finish delivery;
-HTTP 4xx responses other than 429 are not retried. Use HTTPS for credentials
-and sensitive message content.
+policy then adds its headers. Successful HTTP responses finish delivery.
+Server errors (5xx), timeouts and network errors are retried up to
+`retry_count` times, waiting `retry_backoff_seconds` and doubling it after
+each attempt. HTTP 429 is retried the same way; when its `Retry-After`
+header (seconds or an HTTP date) asks for a longer wait, the transport waits
+that long instead, and when it asks for more than 60 seconds the delivery
+fails without a retry. Other HTTP 4xx responses are not retried. Redirects
+(3xx) are never followed, because the request would carry the payload and
+the authentication and signature headers to the redirect's target: a 3xx
+fails delivery without a retry, and the error does not name its `Location`.
+Configure the final URL. Use HTTPS for credentials and sensitive message
+content.
 
 The `signing` object accepts:
 

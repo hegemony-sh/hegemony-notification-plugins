@@ -88,8 +88,9 @@ class Received:
 # --- the host side ------------------------------------------------------------------------
 
 _SECRET_CALL = re.compile(r"{{\s*secret\(\s*'([^']*)'\s*\)\s*}}")
-_MESSAGE_TITLE_RE = re.compile(r"{{\s*title\s*}}")
-_MESSAGE_BODY_RE = re.compile(r"{{\s*body\s*}}")
+# One pattern for both placeholders, so a single pass substitutes each by which
+# one matched: a title holding "{{ body }}" stays literal text.
+_MESSAGE_PLACEHOLDER_RE = re.compile(r"{{\s*(title|body)\s*}}")
 
 
 class HostServices:
@@ -136,11 +137,13 @@ class HostServices:
     def render_message(
         self, template: str, *, title: str, body: str, escape_json_strings: bool = False
     ) -> str:
-        # The worker's splice_destination_message: textual, single pass, no Jinja.
-        title_value = json.dumps(title)[1:-1] if escape_json_strings else title
-        body_value = json.dumps(body)[1:-1] if escape_json_strings else body
-        out = _MESSAGE_TITLE_RE.sub(lambda _: title_value, template)
-        return _MESSAGE_BODY_RE.sub(lambda _: body_value, out)
+        # The worker's splice_destination_message: textual, one combined pass, no
+        # Jinja. A placeholder inside a substituted value is never expanded again.
+        values = {
+            "title": json.dumps(title)[1:-1] if escape_json_strings else title,
+            "body": json.dumps(body)[1:-1] if escape_json_strings else body,
+        }
+        return _MESSAGE_PLACEHOLDER_RE.sub(lambda match: values[match.group(1)], template)
 
 
 @dataclass

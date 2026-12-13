@@ -79,15 +79,15 @@ class NtfyTopic:
         return {"url_secret": ntfy_url(self.topic, password="wrong-password")}
 
     def expected(self, title: str, body: str) -> Received:
-        # The transport sends no title: ntfy shows the topic's default (none),
-        # and the message holds the title, a blank line and the body.
-        return Received(title="", text=f"{title}\n\n{body}")
+        # An ntfy message has a title of its own: the transport passes it separately.
+        return Received(title=title, text=body)
 
     async def received(self, marker: str) -> list[Received]:
         return [
             Received(title=m.get("title", ""), text=m["message"], raw=m)
             for m in await messages(self.topic)
-            if marker in m["message"]
+            # The marker may be in the title alone, now a field of its own.
+            if marker in m["message"] or marker in m.get("title", "")
         ]
 
 

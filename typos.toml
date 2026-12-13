@@ -15,6 +15,12 @@ extend-exclude = [
     "CHANGELOG.md",
 ]
 
+[default]
+extend-ignore-re = [
+    # Base64 in PEM certificates (the unit tests' throwaway CA) is not prose.
+    "(?s)-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----",
+]
+
 [default.extend-words]
 # in-toto, the attestation format: the provenance bundle is named *.intoto.jsonl.
 intoto = "intoto"

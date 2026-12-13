@@ -46,8 +46,6 @@ pytestmark = [
     ),
 ]
 
-# Shoutrrr's own title when the URL sets none; the transport passes no title.
-SHOUTRRR_DEFAULT_TITLE = "Shoutrrr notification"
 # A token in Gotify's shape (A + 14 characters) that no application has.
 UNKNOWN_TOKEN = "AnotAtokenXXXX"
 
@@ -83,7 +81,8 @@ class GotifyApp:
         return {"url_secret": f"gotify://{ADDRESS}/{UNKNOWN_TOKEN}?disabletls=yes"}
 
     def expected(self, title: str, body: str) -> Received:
-        return Received(title=SHOUTRRR_DEFAULT_TITLE, text=f"{title}\n\n{body}")
+        # A Gotify message has a title of its own: the transport passes it separately.
+        return Received(title=title, text=body)
 
     async def received(self, marker: str) -> list[Received]:
         async with _admin() as client:
@@ -93,7 +92,8 @@ class GotifyApp:
         return [
             Received(title=m["title"], text=m["message"], raw=m)
             for m in reversed(response.json()["messages"])
-            if marker in m["message"]
+            # The marker may be in the title alone, now a field of its own.
+            if marker in m["message"] or marker in m["title"]
         ]
 
 
