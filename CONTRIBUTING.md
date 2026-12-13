@@ -74,7 +74,7 @@ uv run ruff check packages plugins tests scripts fuzz
 uv run ruff format --check packages plugins tests scripts fuzz
 uv run reuse lint
 uv run ty check
-uv run pytest
+uv run pytest -m "not integration"
 uv run python scripts/build_wheels.py
 uv run python scripts/smoke_install_wheels.py
 ```
@@ -101,6 +101,68 @@ holder and Jakub Trávník as the author, in the file's own comment syntax:
 ```
 
 <!-- REUSE-IgnoreEnd -->
+
+## Integration tests
+
+The integration tests in `tests/integration/` send notifications through the
+real transports to real services and read each one back from the service's
+own API, so a transport that drops the title, mangles a non-ASCII body or
+retries a delivered message fails. A plain `uv run pytest` skips them. To run
+them you need Docker: `scripts/run_integration.py` starts the target's servers
+on loopback ports, runs its tests and removes the containers again.
+
+```bash
+uv run python scripts/run_integration.py email --image axllent/mailpit:v1.35.0
+uv run python scripts/run_integration.py webhook
+uv run python scripts/install_shoutrrr.py   # once; needs Go
+uv run python scripts/run_integration.py shoutrrr
+uv run python scripts/run_integration.py ntfy --image binwiederhier/ntfy:v2.38.4
+uv run python scripts/run_integration.py gotify --image gotify/server:3.2.0
+uv run python scripts/run_integration.py mattermost --image mattermost/mattermost-preview:12.2.0
+```
+
+`task test:integration:<target>` runs the same (`IMAGE=` picks the version);
+the shoutrrr-based tasks build the binary first. Extra arguments after `--`
+go to pytest, for example `-- -k starttls`.
+
+| Target | What runs | Service |
+|---|---|---|
+| `email` | the `email` transport over plain SMTP, STARTTLS with SMTP AUTH, and implicit TLS with SMTP AUTH; a wrong password, a refused clear-text send and an untrusted certificate | three [Mailpit](https://mailpit.axllent.org/) servers, read back through Mailpit's API |
+| `webhook` | the `outgoing_webhook` transport (methods, headers, bearer/basic/custom-header auth, HMAC signing, payload templates, retries on 5xx and timeouts, no retry on 4xx, TLS with a custom CA) and the Teams and Webex presets | a recording HTTP(S) receiver the tests run ([`receiver.py`](tests/integration/receiver.py)) |
+| `shoutrrr` | the `shoutrrr` transport through the real binary's `generic` service, and every Shoutrrr preset's URL through `shoutrrr verify` | the same receiver |
+| `ntfy`, `gotify`, `mattermost` | the `shoutrrr` transport through the binary's `ntfy://`, `gotify://` and `mattermost://` services: title, body, priority, tags, a refused credential | the server in Docker, read back through its API |
+
+Every run makes a throwaway CA and a certificate for `localhost` signed by it.
+The email transport has no CA setting and verifies with the default trust
+store, so its tests run with `SSL_CERT_FILE` pointing at the run's CA, as a
+deployment with a private mail server would. The shoutrrr-based targets need
+the `shoutrrr` CLI the worker image ships: `scripts/install_shoutrrr.py` builds
+the same pinned release with `go install` into `.bin/`, which the runner puts
+first on `PATH`; keep its version equal to the worker's.
+
+Every target runs the same shared suite,
+[`tests/integration/contract.py`](tests/integration/contract.py). Its
+`PluginHost` loads the installed plugins from their entry points, rewrites a
+preset onto its base transport and sends with services that behave like the
+worker's (secret references, message templates), as the platform does. The
+suite sends a title and body, one with characters that break naive escaping,
+two messages that must arrive once each, a refused credential, and a missing
+secret, and compares what the service shows with what the target declares it
+should show. A new transport or self-hosted service subclasses
+`NotificationTargetContract` in its own integration module and adds tests
+only for what is unique to it. Cloud-only services (Slack, Teams, Discord,
+Telegram, Webex, Pushover) are not called: their presets are checked against
+the receiver or with `shoutrrr verify`.
+
+The [Integration workflow](.github/workflows/integration.yml) runs every
+supported server version on each push to `main` and nightly, and each
+server's `latest` image nightly; when you change which versions are
+supported, change its matrix. None of the jobs needs a secret, so a pull
+request, a fork's included, runs the targets it can affect: the transport or
+preset it changes, or all of them when it changes shared code such as the SDK
+or the contract. [`scripts/integration_scope.py`](scripts/integration_scope.py)
+holds the path lists (`task test:integration:scope` shows what your branch
+would run); add a new target there when you add its integration job.
 
 ## Pull requests and commit messages
 

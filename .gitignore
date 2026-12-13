@@ -12,3 +12,5 @@ __pycache__/
 .ruff_cache/
 .ty_cache/
 *.egg-info/
+# The shoutrrr binary scripts/install_shoutrrr.py builds for the integration tests.
+.bin/

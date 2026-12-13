@@ -48,9 +48,9 @@ tasks:
       - uv run ty check
 
   test:
-    desc: Run Python tests
+    desc: Run Python tests (the integration tests run with test:integration:*)
     cmds:
-      - uv run pytest
+      - uv run pytest -m "not integration"
 
   fuzz:replay:
     desc: Replay the fuzz regression corpus without mutation
@@ -60,7 +60,55 @@ tasks:
   test:verbose:
     desc: Run Python tests with verbose output
     cmds:
-      - uv run pytest -v --tb=short
+      - uv run pytest -v --tb=short -m "not integration"
+
+  # Integration tests: each target against real servers. scripts/run_integration.py
+  # starts the server containers on loopback (Docker), runs the target's tests in
+  # tests/integration/, and removes the containers. CI (integration.yml) calls the
+  # same script. IMAGE picks a server version; without it, the image's latest.
+  shoutrrr:install:
+    desc: Build the shoutrrr CLI the worker ships into .bin/ (needs Go)
+    cmds:
+      - uv run python scripts/install_shoutrrr.py
+
+  test:integration:email:
+    desc: "Run the email transport against Mailpit (plain SMTP, STARTTLS, implicit TLS, SMTP AUTH). Usage: task test:integration:email IMAGE=axllent/mailpit:v1.35.0"
+    cmds:
+      - uv run python scripts/run_integration.py email {{if .IMAGE}}--image {{.IMAGE}}{{end}}
+
+  test:integration:webhook:
+    desc: Run the outgoing_webhook transport and the webhook presets against a local HTTP(S) receiver
+    cmds:
+      - uv run python scripts/run_integration.py webhook
+
+  test:integration:shoutrrr:
+    desc: Run the shoutrrr transport (generic webhook) and the Shoutrrr presets with the real binary
+    deps: [shoutrrr:install]
+    cmds:
+      - uv run python scripts/run_integration.py shoutrrr
+
+  test:integration:ntfy:
+    desc: "Run the shoutrrr transport against ntfy. Usage: task test:integration:ntfy IMAGE=binwiederhier/ntfy:v2.38.4"
+    deps: [shoutrrr:install]
+    cmds:
+      - uv run python scripts/run_integration.py ntfy {{if .IMAGE}}--image {{.IMAGE}}{{end}}
+
+  test:integration:gotify:
+    desc: "Run the shoutrrr transport against Gotify. Usage: task test:integration:gotify IMAGE=gotify/server:3.2.0"
+    deps: [shoutrrr:install]
+    cmds:
+      - uv run python scripts/run_integration.py gotify {{if .IMAGE}}--image {{.IMAGE}}{{end}}
+
+  test:integration:mattermost:
+    desc: "Run the shoutrrr transport against Mattermost. Usage: task test:integration:mattermost IMAGE=mattermost/mattermost-preview:12.2.0"
+    deps: [shoutrrr:install]
+    cmds:
+      - uv run python scripts/run_integration.py mattermost {{if .IMAGE}}--image {{.IMAGE}}{{end}}
+
+  test:integration:scope:
+    desc: "List the integration targets the changes since a base would run. Usage: task test:integration:scope BASE=origin/main"
+    cmds:
+      - git diff --name-only --no-renames {{.BASE | default "origin/main"}} | python3 scripts/integration_scope.py
 
   reuse:lint:
     desc: Verify REUSE 3.3 SPDX compliance
