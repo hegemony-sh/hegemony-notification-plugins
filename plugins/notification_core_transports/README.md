@@ -94,9 +94,18 @@ no configurable timeout key.
 | `signing` | Optional signing-policy object, described below; omitted means no signing |
 
 Authentication headers override matching entries from `headers`. A signing
-policy then adds its headers. Successful HTTP responses finish delivery;
-HTTP 4xx responses other than 429 are not retried. Use HTTPS for credentials
-and sensitive message content.
+policy then adds its headers. Successful HTTP responses finish delivery.
+Server errors (5xx), timeouts and network errors are retried up to
+`retry_count` times, waiting `retry_backoff_seconds` and doubling it after
+each attempt. HTTP 429 is retried the same way; when its `Retry-After`
+header (seconds or an HTTP date) asks for a longer wait, the transport waits
+that long instead, and when it asks for more than 60 seconds the delivery
+fails without a retry. Other HTTP 4xx responses are not retried. Redirects
+(3xx) are never followed, because the request would carry the payload and
+the authentication and signature headers to the redirect's target: a 3xx
+fails delivery without a retry, and the error does not name its `Location`.
+Configure the final URL. Use HTTPS for credentials and sensitive message
+content.
 
 The `signing` object accepts:
 

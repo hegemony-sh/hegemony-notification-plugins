@@ -128,7 +128,7 @@ go to pytest, for example `-- -k starttls`.
 | Target | What runs | Service |
 |---|---|---|
 | `email` | the `email` transport over plain SMTP, STARTTLS with SMTP AUTH, and implicit TLS with SMTP AUTH; the plain-text and escaped HTML parts; a wrong password, a refused clear-text send, an untrusted certificate, and a private CA from the transport's CA setting | three [Mailpit](https://mailpit.axllent.org/) servers, read back through Mailpit's API |
-| `webhook` | the `outgoing_webhook` transport (methods, headers, bearer/basic/custom-header auth, HMAC signing, payload templates, retries on 5xx and timeouts, no retry on 4xx, TLS with a custom CA) and the Teams and Webex presets | a recording HTTP(S) receiver the tests run ([`receiver.py`](tests/integration/receiver.py)) |
+| `webhook` | the `outgoing_webhook` transport (methods, headers, bearer/basic/custom-header auth, HMAC signing, payload templates, retries on 5xx, timeouts and 429 (after its `Retry-After`), no retry on other 4xx, redirects not followed, TLS with a custom CA) and the Teams and Webex presets | a recording HTTP(S) receiver the tests run ([`receiver.py`](tests/integration/receiver.py)) |
 | `shoutrrr` | the `shoutrrr` transport through the real binary's `generic` service, and every Shoutrrr preset's URL through `shoutrrr verify` | the same receiver |
 | `ntfy`, `gotify`, `mattermost` | the `shoutrrr` transport through the binary's `ntfy://`, `gotify://` and `mattermost://` services: title, body, priority, tags, a refused credential | the server in Docker, read back through its API |
 

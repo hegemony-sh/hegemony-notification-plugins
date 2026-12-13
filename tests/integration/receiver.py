@@ -8,7 +8,8 @@
 A real server on a loopback socket, so the transport under test goes through
 its own HTTP client, TLS included, exactly as it does in production. Each test
 takes a fresh path, and can script the statuses the path answers with (``503``
-twice, then ``200``) or a delay, to drive the transport's retry and timeout
+twice, then ``200``), headers on its error answers (``Retry-After``,
+``Location``) or a delay, to drive the transport's retry, redirect and timeout
 handling.
 """
 
@@ -51,6 +52,8 @@ class Route:
     delay_s: float = 0.0
     # When set, a request without exactly this Authorization header gets 401.
     authorization: str | None = None
+    # Extra headers on every answer that is not a 2xx (Retry-After, Location).
+    headers: dict[str, str] = field(default_factory=dict)
     requests: list[Request] = field(default_factory=list)
 
 
@@ -76,6 +79,7 @@ class Receiver:
         final: int = 200,
         delay_s: float = 0.0,
         authorization: str | None = None,
+        headers: dict[str, str] | None = None,
     ) -> tuple[str, Route]:
         """A new path and its route; the URL is ``base_url + path``."""
         path = f"/hook/{uuid.uuid4().hex}"
@@ -84,6 +88,7 @@ class Receiver:
             final=final,
             delay_s=delay_s,
             authorization=authorization,
+            headers=dict(headers or {}),
         )
         with self._lock:
             self._routes[path] = route
@@ -92,12 +97,14 @@ class Receiver:
     def url(self, path: str) -> str:
         return self.base_url + path
 
-    def handle(self, method: str, path: str, headers: dict[str, str], body: bytes) -> int:
-        """Record the request and return the status to answer with."""
+    def handle(
+        self, method: str, path: str, headers: dict[str, str], body: bytes
+    ) -> tuple[int, dict[str, str]]:
+        """Record the request; return the status to answer with and extra headers."""
         with self._lock:
             route = self._routes.get(path.split("?", 1)[0])
             if route is None:
-                return 404
+                return 404, {}
             # Recorded on arrival (status 0 until answered), so a client that gives
             # up on a slow answer still shows its attempt.
             index = len(route.requests)
@@ -113,7 +120,7 @@ class Receiver:
             else:
                 status = route.statuses.pop(0) if route.statuses else route.final
             route.requests[index] = replace(request, status=status)
-        return status
+        return status, ({} if 200 <= status < 300 else dict(route.headers))
 
 
 def _handler(receiver_box: list[Receiver]) -> type[BaseHTTPRequestHandler]:
@@ -124,10 +131,14 @@ def _handler(receiver_box: list[Receiver]) -> type[BaseHTTPRequestHandler]:
             receiver = receiver_box[0]
             length = int(self.headers.get("Content-Length") or 0)
             body = self.rfile.read(length) if length else b""
-            status = receiver.handle(self.command, self.path, dict(self.headers.items()), body)
+            status, extra = receiver.handle(
+                self.command, self.path, dict(self.headers.items()), body
+            )
             payload = b'{"detail": "scripted answer"}' if status >= 400 else b"{}"
             try:
                 self.send_response(status)
+                for name, value in extra.items():
+                    self.send_header(name, value)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(payload)))
                 self.end_headers()

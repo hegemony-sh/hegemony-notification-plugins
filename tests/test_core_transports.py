@@ -6,9 +6,11 @@
 """Tests for the core transports plugin: registration + send paths via injected services."""
 
 import re
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
 import pytest
 
 import hegemony_notification_core_transports as plugin
@@ -615,3 +617,147 @@ def test_webhook_redaction_preserves_supported_schemes(scheme):
     from hegemony_notification_core_transports.outgoing_webhook import _redact_url
 
     assert _redact_url(f"{scheme}://example.com/private") == f"{scheme.lower()}://example.com/…"
+
+
+async def _webhook_with_responses(responses: list[httpx.Response], **config: Any):
+    """Send through the real httpx client to scripted responses; return what happened.
+
+    Returns the requests made, the sleeps between them, the client's keyword arguments
+    and the error the send raised (or ``None``).
+    """
+    from hegemony_notification_core_transports import outgoing_webhook
+
+    requests: list[httpx.Request] = []
+    waits: list[float] = []
+    client_kwargs: dict[str, Any] = {}
+    real_client = httpx.AsyncClient
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return responses[min(len(requests), len(responses)) - 1]
+
+    def client(**kwargs: Any) -> httpx.AsyncClient:
+        client_kwargs.update(kwargs)
+        return real_client(transport=httpx.MockTransport(respond), **kwargs)
+
+    async def sleep(seconds: float) -> None:
+        waits.append(seconds)
+
+    services = FakeServices(secrets={"{{ secret('vault://tok') }}": "s3cret"})
+    base = {
+        "url": "https://hooks.example.com/hook",
+        "auth_type": "bearer",
+        "auth_token_ref": "{{ secret('vault://tok') }}",
+        "retry_count": 3,
+        "retry_backoff_seconds": 2,
+    }
+    error: Exception | None = None
+    with (
+        patch.object(outgoing_webhook.httpx, "AsyncClient", client),
+        patch.object(outgoing_webhook.asyncio, "sleep", sleep),
+    ):
+        try:
+            await outgoing_webhook.send(_ctx({**base, **config}, services))
+        except RuntimeError as exc:
+            error = exc
+    return requests, waits, client_kwargs, error
+
+
+@pytest.mark.asyncio
+async def test_webhook_retries_429_and_honours_retry_after():
+    requests, waits, _, error = await _webhook_with_responses(
+        [httpx.Response(429, headers={"Retry-After": "7"}), httpx.Response(200)]
+    )
+    assert error is None
+    assert len(requests) == 2
+    # Retry-After is longer than the first backoff (2 s), so it sets the wait.
+    assert waits == [7.0]
+
+
+@pytest.mark.asyncio
+async def test_webhook_429_waits_at_least_the_backoff():
+    requests, waits, _, error = await _webhook_with_responses(
+        [
+            httpx.Response(429, headers={"Retry-After": "0"}),
+            httpx.Response(429),
+            httpx.Response(204),
+        ]
+    )
+    assert error is None
+    assert len(requests) == 3
+    assert waits == [2.0, 4.0]
+
+
+@pytest.mark.asyncio
+async def test_webhook_429_with_an_http_date_retry_after():
+    from email.utils import format_datetime
+
+    when = format_datetime(datetime.now(UTC) + timedelta(seconds=30), usegmt=True)
+    requests, waits, _, error = await _webhook_with_responses(
+        [httpx.Response(429, headers={"Retry-After": when}), httpx.Response(200)]
+    )
+    assert error is None
+    assert len(requests) == 2
+    [wait] = waits
+    assert 25 <= wait <= 30
+
+
+@pytest.mark.asyncio
+async def test_webhook_persistent_429_stops_after_the_retry_count():
+    requests, waits, _, error = await _webhook_with_responses(
+        [httpx.Response(429, json={"detail": "slow down"})], retry_count=2
+    )
+    assert len(requests) == 3
+    assert waits == [2.0, 4.0]
+    assert error is not None
+    assert "after 3 attempt(s)" in str(error) and "HTTP 429: slow down" in str(error)
+
+
+@pytest.mark.asyncio
+async def test_webhook_429_asking_for_too_long_a_wait_is_not_retried():
+    from hegemony_notification_core_transports import outgoing_webhook
+
+    too_long = str(int(outgoing_webhook.MAX_RETRY_AFTER_SECONDS) + 1)
+    requests, waits, _, error = await _webhook_with_responses(
+        [httpx.Response(429, headers={"Retry-After": too_long}), httpx.Response(200)]
+    )
+    assert len(requests) == 1
+    assert waits == []
+    assert error is not None and "after 1 attempt(s)" in str(error)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [301, 302, 303, 307, 308])
+async def test_webhook_redirect_is_neither_followed_nor_retried(status):
+    location = "https://elsewhere.example.org/collect?token=leak-me"
+    requests, waits, client_kwargs, error = await _webhook_with_responses(
+        [httpx.Response(status, headers={"Location": location}), httpx.Response(200)]
+    )
+    assert client_kwargs["follow_redirects"] is False
+    # One request, to the configured host only: the body and the bearer token never
+    # went to the Location.
+    assert [str(r.url) for r in requests] == ["https://hooks.example.com/hook"]
+    assert waits == []
+    assert error is not None
+    assert "after 1 attempt(s)" in str(error)
+    assert f"HTTP {status}: redirect not followed" in str(error)
+    assert "elsewhere.example.org" not in str(error) and "leak-me" not in str(error)
+
+
+@pytest.mark.asyncio
+async def test_webhook_server_errors_are_still_retried_with_backoff():
+    requests, waits, _, error = await _webhook_with_responses(
+        [httpx.Response(503), httpx.Response(502), httpx.Response(200)]
+    )
+    assert error is None
+    assert len(requests) == 3
+    assert waits == [2.0, 4.0]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [400, 401, 404, 422])
+async def test_webhook_other_client_errors_are_not_retried(status):
+    requests, waits, _, error = await _webhook_with_responses([httpx.Response(status)])
+    assert len(requests) == 1
+    assert waits == []
+    assert error is not None and f"HTTP {status}" in str(error)
