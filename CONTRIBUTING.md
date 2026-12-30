@@ -320,6 +320,48 @@ The shared workflow is pinned by commit in `.github/workflows/release.yml`;
 a change merged to it reaches this repository through a pull request that
 bumps that SHA.
 
+### Maintenance branches
+
+Fixes are released from `main`. A maintenance branch, named `X.Y.x` (`0.4.x`
+for the 0.4 releases), is created only when it is needed: a Hegemony
+long-term-support line needs a security fix, and it cannot move to the newest
+release of this repository. The platform's
+[security policy](https://github.com/hegemony-sh/hegemony/blob/main/SECURITY.md#supported-versions)
+says which lines are supported.
+
+A maintenance branch takes the security fix, what the fix needs to work, and
+repairs that keep the branch buildable. It releases patch versions only:
+semantic-release refuses a `feat` or a breaking change there, because the
+version would leave the `X.Y` range.
+
+1. Check that `main` has already released a newer minor version. Until it has,
+   semantic-release refuses to release from the branch, and the fix belongs on
+   `main`.
+2. Create the branch from the last tag of that minor version (`v0.4.0` here):
+
+   ```bash
+   git fetch origin --tags
+   git push origin 'refs/tags/v0.4.0^{commit}:refs/heads/0.4.x'
+   ```
+
+3. A repository admin protects the branch with the same rules and required
+   checks as `main`, keeps the release GitHub App as a bypass actor, and
+   allows the branch in the `pypi` environment. Rules for the pattern `*.*.x`
+   cover every later branch too.
+4. Open a pull request into the branch with the fix, cherry-picked with
+   `git cherry-pick -x`. When the tag is older than this section, first
+   cherry-pick the commit that added it: the workflows and `.releaserc.json`
+   run as they are on the branch.
+5. Start the release on the branch:
+
+   ```bash
+   gh workflow run release.yml --ref 0.4.x
+   ```
+
+6. Check that the newest release still has GitHub's "Latest" mark, and set it
+   back if it moved: `gh release edit <newest tag> --latest`.
+7. Move the plugin pin on the platform's `N.x` branch to the new tag.
+
 ## Fuzzing
 
 Atheris targets in `fuzz/` feed attacker-shaped input to the code that handles it:
